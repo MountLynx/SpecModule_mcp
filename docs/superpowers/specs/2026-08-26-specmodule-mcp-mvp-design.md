@@ -20,7 +20,7 @@
 - `peek` — 细粒度查询：运行中 dict 内特定关键变量的当前值
 - `review` — 历史时间线 + 过滤
 
-**非目标（YAGNI，留待后续里程碑）**：snapshot / resume / rollback 工具、module list 工具、HTTP 传输入口（仅架构预留）、历史 tick 的 peek、per-run LLM 模型覆盖、run 超时/取消 API（库侧也没有）。
+**非目标（YAGNI，留待后续里程碑）**：snapshot / resume / rollback 工具、module list 工具、HTTP 传输入口（仅架构预留）、历史 tick 的 peek、per-run LLM 模型覆盖、run 超时/取消 API（库侧也没有）、**packed（SubModule）形态模块运行**（run 工具 MVP 仅支持 entry 模块 + tasklist 覆盖；packed 报明确错误）。
 
 ## 架构与仓库结构
 
@@ -71,7 +71,7 @@ status/review/peek ← 库 query.py / status.py 读回（跨进程文件持久�
 | `module` | str | 是 | 经库 `store.resolve_module` 解析（搜索链：cwd/modules → $SPECMODULE_PATH → ~/.specmodule/modules → pip 入口点） |
 | `spec` | str | 否 | 内联 JSON 文本；优先级：inline spec > entry.default_spec |
 | `template` | str | 否 | 多模板模块选择（如 ppt_writer 的 ppt_render / template_review）；缺省 entry.default_template |
-| `tasklist` | str | 否 | 内联 tasklist JSON，与 template 互斥；给定时**不走 module 解析**，直接 `Module(spec, tasklist=...)` 通道（spec 必填） |
+| `tasklist` | str | 否 | 内联 tasklist JSON，与 template 互斥；覆盖入口模块的固定 tasklist（与 CLI 一致——registry 仍来自模块解析，harness 需由模块 build_registry 注册）。语义校验失败（harness 未注册等）异步暴露，经 status.error 呈现 |
 | `max_ticks` | int | 否 | 默认 100（库侧唯一运行上限） |
 | `run_id` | str | 否 | 缺省 `mod_<8hex>` |
 | `mock` | bool | 否 | 默认 false；true 时注入假 llm_client（key-free 冒烟） |
@@ -160,6 +160,8 @@ MCP 工具参数：`run_id`（必填）、`path`（必填）、`max_chars`（可
 | # | 日期 | 接口 | 动机 |
 |---|---|---|---|
 | 1 | 2026-08-26 | `query_value(module_id, path, *, base_dir) -> QueryValueResult \| None`（query.py） | peek 工具的库侧实现：运行中 dict 细粒度查询（偏移参考 / 大上下文控制）。第二个消费者：CLI/feed 可复用 |
+| 2 | 2026-08-26 | `Module.__init__(..., base_dir: Path \| None = None)`（module.py，`_persist_dir`/`_status_path` 加 base_dir 参数） | MCP 服务器 `--base-dir` 需要控制落盘位置；库默认 None → cwd，行为不变 |
+| 3 | 2026-08-26 | `MockLLMClient` 从 module_harness/cli.py 移至 `llm/mock.py`（cli.py 保留 re-import） | 第二个消费者（MCP 服务器 --mock）确认，按库 AGENTS「出现第二消费者才抽取」规则 |
 
 预判缺口（MVP 不做，仅记录）：run 无 timeout/cancel API（max_ticks 唯一限制）；`Module` 无 `harness_overrides`（`SubModule` 有）；进程死亡 status.json 停 in running（MVP 用 stale 字段兜底）。
 
