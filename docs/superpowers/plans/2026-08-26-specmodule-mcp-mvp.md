@@ -438,12 +438,7 @@ git commit -m "refactor: MockLLMClient 移至 llm/mock.py（第二个消费者�
 - Consumes: 库安装包 `specmodule`（editable：`pip install -e ../SpecModule`）
 - Produces: `ServerConfig(base_dir: Path, modules_dir: Path | None, stale_after_seconds: float)` + `ServerConfig.from_args(argv=None)`（解析 `--base-dir` / `--modules-dir` / `--stale-after-seconds`，base_dir 兜底 `$SPECMODULE_BASE_DIR` 或 cwd）+ `apply_env()`（modules_dir 注入 `SPECMODULE_PATH` 头部）。后续任务统一消费。
 
-- [ ] **Step 1: 安装依赖 + 写失败测试**
-
-```bash
-pip install -e ../SpecModule
-pip install -e .[dev]
-```
+- [ ] **Step 1: 创建项目文件 + 安装依赖**
 
 创建 `pyproject.toml`：
 
@@ -528,6 +523,15 @@ def test_stale_after_seconds_arg():
     cfg = ServerConfig.from_args(["--stale-after-seconds", "30"])
     assert cfg.stale_after_seconds == 30.0
 ```
+
+- [ ] **Step 1b: 安装依赖**
+
+```bash
+pip install -e ../SpecModule
+pip install -e .[dev]
+```
+
+Expected: 两个 editable 安装成功（`specmodule-mcp` console script 注册）。
 
 - [ ] **Step 2: 运行测试确认失败**
 
