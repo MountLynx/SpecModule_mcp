@@ -72,6 +72,15 @@ async def test_review_shape_and_filters(cfg, modules_path):
     assert [e["node"] for e in only_b["entries"]] == ["B"]
     failed = tools.review_tool(cfg, rid, failed_only=True)
     assert failed["entries"] == []
+    # tick 过滤分支（公开参数）：过滤后全部为该 tick，latest_tick 重算
+    ticks = {e["tick"] for e in tl["entries"]}
+    one_tick = next(iter(ticks))
+    t = tools.review_tool(cfg, rid, tick=one_tick)
+    assert t["entries"] and all(e["tick"] == one_tick for e in t["entries"])
+    assert t["latest_tick"] == one_tick
+    # 组合过滤（tick+node+failed_only）为交集语义：B 恒 ok → 空
+    combined = tools.review_tool(cfg, rid, tick=one_tick, node="B", failed_only=True)
+    assert combined["entries"] == []
 
 
 @pytest.mark.asyncio
