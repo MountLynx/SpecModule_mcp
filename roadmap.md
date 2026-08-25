@@ -20,9 +20,10 @@
 
 ## 工具集路线图
 
-- [ ] **run** — 按 module + spec 发起运行
-- [ ] **status** — 查询运行状态
-- [ ] **review** — 历史时间线 + 过滤（复用 `build_timeline`）
+- [x] **run** — 按 module + spec 发起运行（异步发起 + 后台执行）
+- [x] **status** — 查询运行状态（含 stale 提示）
+- [x] **review** — 历史时间线 + 过滤（复用 `build_timeline`）
+- [x] **peek** — 细粒度查询运行中 dict 特定键当前值（新增，见设计文档）
 - [ ] **snapshot / resume / rollback** — 快照/回退/续跑
 - [ ] **module list** — 列出可用 module 供 agent 选择
 

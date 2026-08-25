@@ -159,9 +159,9 @@ MCP 工具参数：`run_id`（必填）、`path`（必填）、`max_chars`（可
 
 | # | 日期 | 接口 | 动机 |
 |---|---|---|---|
-| 1 | 2026-08-26 | `query_value(module_id, path, *, base_dir) -> QueryValueResult \| None`（query.py） | peek 工具的库侧实现：运行中 dict 细粒度查询（偏移参考 / 大上下文控制）。第二个消费者：CLI/feed 可复用 |
-| 2 | 2026-08-26 | `Module.__init__(..., base_dir: Path \| None = None)`（module.py，`_persist_dir`/`_status_path` 加 base_dir 参数） | MCP 服务器 `--base-dir` 需要控制落盘位置；库默认 None → cwd，行为不变 |
-| 3 | 2026-08-26 | `MockLLMClient` 从 module_harness/cli.py 移至 `llm/mock.py`（cli.py 保留 re-import） | 第二个消费者（MCP 服务器 --mock）确认，按库 AGENTS「出现第二消费者才抽取」规则 |
+| 1 | 2026-08-26 | `query_value(module_id, path, *, base_dir) -> QueryValueResult \| None`（query.py） | peek 工具的库侧实现：运行中 dict 细粒度查询（偏移参考 / 大上下文控制）。第二个消费者：CLI/feed 可复用（已实现） |
+| 2 | 2026-08-26 | `Module.__init__(..., base_dir: Path \| None = None)`（module.py，`_persist_dir`/`_status_path` 加 base_dir 参数） | MCP 服务器 `--base-dir` 需要控制落盘位置；库默认 None → cwd，行为不变（已实现） |
+| 3 | 2026-08-26 | `MockLLMClient` 从 module_harness/cli.py 移至 `llm/mock.py`（cli.py 保留 re-import） | 第二个消费者（MCP 服务器 --mock）确认，按库 AGENTS「出现第二消费者才抽取」规则（已实现） |
 
 预判缺口（MVP 不做，仅记录）：run 无 timeout/cancel API（max_ticks 唯一限制）；`Module` 无 `harness_overrides`（`SubModule` 有）；进程死亡 status.json 停 in running（MVP 用 stale 字段兜底）。
 
