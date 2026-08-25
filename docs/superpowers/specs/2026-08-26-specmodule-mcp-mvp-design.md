@@ -143,6 +143,7 @@ MCP 工具参数：`run_id`（必填）、`path`（必填）、`max_chars`（可
 
 - `--base-dir`：运行根目录（默认服务器进程 cwd）；所有库查询显式传此值。环境变量 `SPECMODULE_BASE_DIR` 兜底。
 - `--modules-dir`：追加 module 搜索路径（对应 $SPECMODULE_PATH 语义）；M2 验收时指向 sibling `example/modules`（ppt_writer 所在）。
+- `--stale-after-seconds`：status 的 stale 判定阈值，默认 600。
 - LLM 配置：`LLMConfig.from_env(store_root=store.store_home())`，与库 CLI 同款；mock=true 注入假 client。
 - **无服务器配置文件**：agent 客户端通过命令 + 环境变量拉起服务器，env 透传即配置（库的既有约定）。
 
