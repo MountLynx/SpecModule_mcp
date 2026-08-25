@@ -1,0 +1,39 @@
+# SpecModule MCP 服务器（agent 形态）
+
+> 生态项目之一。本目录是 SpecModule 的 **agent 消费通道**，独立于库仓库。
+
+## 定位
+
+把 specmodule 的执行 / 查询能力暴露给外部 agent（agent-first 落地）。
+消费 `module_harness/query.py` 共享层，**薄层零逻辑**——query 函数映射为 MCP 工具，
+不实现业务逻辑。
+
+## 消费的库接口
+
+| 库接口 | 暴露为 |
+|--------|--------|
+| `query_run_status` | status 工具 |
+| `build_timeline / timeline_to_dict` | review 工具 |
+| `Module` 运行 | run 工具 |
+| `checkpoint`（snapshot/resume/rollback） | 快照/续跑 工具 |
+| `discover_modules` / `ModuleEntry` | module 注册/发现 |
+
+## 工具集路线图
+
+- [ ] **run** — 按 module + spec 发起运行
+- [ ] **status** — 查询运行状态
+- [ ] **review** — 历史时间线 + 过滤（复用 `build_timeline`）
+- [ ] **snapshot / resume / rollback** — 快照/回退/续跑
+- [ ] **module list** — 列出可用 module 供 agent 选择
+
+## 协议选择
+
+MCP 或 ACP，以生态成熟度与目标 agent 环境为准（二选一）。
+
+## 验收
+
+M2 PPT module 开发启动：agent 通过 MCP 发起运行与审阅。
+
+## 依赖
+
+`specmodule` 库（`pip install specmodule`）。
