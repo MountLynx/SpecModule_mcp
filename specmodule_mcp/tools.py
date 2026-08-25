@@ -18,6 +18,14 @@ from module_harness.events import EventBus
 from module_harness.spec import Tasklist
 from module_harness.status import query_run_status
 from module_harness.store import resolve_module, store_home
+from module_harness.query import (
+    build_timeline,
+    filter_failed,
+    filter_node,
+    filter_tick,
+    query_value,
+    timeline_to_dict,
+)
 from module_harness.translator import TemplateLoader
 
 from .config import ServerConfig
@@ -168,3 +176,50 @@ def status_tool(manager: RunManager, cfg: ServerConfig, run_id: str) -> dict[str
         if bgerr:
             out["error"] = bgerr
     return out
+
+
+def peek_tool(
+    cfg: ServerConfig,
+    run_id: str,
+    path: str,
+    max_chars: int = 20000,
+) -> dict[str, Any]:
+    """细粒度查询：运行中 dict 特定键的当前值（dot-path 寻址）。"""
+    res = query_value(run_id, path, base_dir=cfg.base_dir)
+    if res is None:
+        return {"error": f"run not found: {run_id}"}
+    if not res.found:
+        return {"error": f"path not found: {path}", "available": res.available}
+    value = res.value
+    truncated = False
+    if max_chars is not None and value is not None:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+        if len(text) > max_chars:
+            value = text[:max_chars]
+            truncated = True
+    out: dict[str, Any] = {
+        "run_id": run_id, "tick": res.tick, "path": path, "value": value,
+    }
+    if truncated:
+        out["truncated"] = True
+    return out
+
+
+def review_tool(
+    cfg: ServerConfig,
+    run_id: str,
+    tick: int | None = None,
+    node: str | None = None,
+    failed_only: bool = False,
+) -> dict[str, Any]:
+    """历史时间线（可选 tick/node/failed 过滤）。"""
+    tl = build_timeline(run_id, base_dir=cfg.base_dir)
+    if tl is None:
+        return {"error": f"no timeline: {run_id}"}
+    if tick is not None:
+        tl = filter_tick(tl, tick)
+    if node is not None:
+        tl = filter_node(tl, node)
+    if failed_only:
+        tl = filter_failed(tl)
+    return timeline_to_dict(tl)
