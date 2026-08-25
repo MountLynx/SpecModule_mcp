@@ -84,7 +84,7 @@ def run_tool(
 ) -> dict[str, Any]:
     """异步发起运行：同步校验通过 → 后台 task → 立刻返回 run_id。"""
     if template and tasklist:
-        return {"error": "template 与 tasklist 互斥——只能二选一"}
+        return {"error": "ValueError: template 与 tasklist 互斥——只能二选一"}
     try:
         entry = _resolve_entry(module)
         spec_data = _parse_json_arg(spec, "spec")
@@ -93,6 +93,8 @@ def run_tool(
         if spec_data is None:
             return {"error": "ValueError: 缺少 spec——请传 spec 或配置 default_spec"}
         template_name = template or entry.default_template
+        if tasklist is None and template_name is None:
+            return {"error": "ValueError: 缺少 template 或 tasklist——请至少传一个"}
         if tasklist is None and template_name not in entry.templates:
             available = ", ".join(sorted(entry.templates))
             return {"error": f"ValueError: 模板 '{template_name}' 未注册——可用: {available}"}
@@ -126,7 +128,9 @@ async def _execute_run(
         loader.register(name, data)
     event_bus = EventBus()
     if entry.build_registry is not None:
-        registry = entry.build_registry(llm_client, template_name, event_bus)
+        registry = entry.build_registry(
+            llm_client, None if tasklist_obj is not None else template_name, event_bus
+        )
     else:
         registry = HarnessRegistry(llm_client=llm_client, event_bus=event_bus)
     # Module 二选一不变量：tasklist 覆盖时 template_name 置 None（同 CLI）

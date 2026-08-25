@@ -1,0 +1,948 @@
+diff --git a/docs/superpowers/specs/2026-08-26-specmodule-mcp-mvp-design.md b/docs/superpowers/specs/2026-08-26-specmodule-mcp-mvp-design.md
+index 47d95ff..20438ca 100644
+--- a/docs/superpowers/specs/2026-08-26-specmodule-mcp-mvp-design.md
++++ b/docs/superpowers/specs/2026-08-26-specmodule-mcp-mvp-design.md
+@@ -152,23 +152,23 @@ MCP 工具参数：`run_id`（必填）、`path`（必填）、`max_chars`（可
+ 流程：
+ 1. 发现缺口 → 直接改 sibling 库仓库，遵守其 `AGENTS.md`：层顺序 `tickflow → llm → module_harness` 无环、`RunState` 单一真源、命名空间隔离；敏感改动先读 `docs/dev/superpowers/specs/` 相关设计。
+ 2. 每次增补必配库侧测试（`module_harness/tests/` 约定）+ 更新库文档（`docs/README.md` 索引契约 + `docs/references/`）。
+ 3. 本仓库设计文档维护 API 变更日志（见下）。
+ 4. 每次库变更后跑库测试 baseline：`python -m pytest ../SpecModule/module_harness/tests/ -q -m "not smoke"`。
+ 
+ ### 库 API 变更日志
+ 
+ | # | 日期 | 接口 | 动机 |
+ |---|---|---|---|
+-| 1 | 2026-08-26 | `query_value(module_id, path, *, base_dir) -> QueryValueResult \| None`（query.py） | peek 工具的库侧实现：运行中 dict 细粒度查询（偏移参考 / 大上下文控制）。第二个消费者：CLI/feed 可复用 |
+-| 2 | 2026-08-26 | `Module.__init__(..., base_dir: Path \| None = None)`（module.py，`_persist_dir`/`_status_path` 加 base_dir 参数） | MCP 服务器 `--base-dir` 需要控制落盘位置；库默认 None → cwd，行为不变 |
+-| 3 | 2026-08-26 | `MockLLMClient` 从 module_harness/cli.py 移至 `llm/mock.py`（cli.py 保留 re-import） | 第二个消费者（MCP 服务器 --mock）确认，按库 AGENTS「出现第二消费者才抽取」规则 |
++| 1 | 2026-08-26 | `query_value(module_id, path, *, base_dir) -> QueryValueResult \| None`（query.py） | peek 工具的库侧实现：运行中 dict 细粒度查询（偏移参考 / 大上下文控制）。第二个消费者：CLI/feed 可复用（已实现） |
++| 2 | 2026-08-26 | `Module.__init__(..., base_dir: Path \| None = None)`（module.py，`_persist_dir`/`_status_path` 加 base_dir 参数） | MCP 服务器 `--base-dir` 需要控制落盘位置；库默认 None → cwd，行为不变（已实现） |
++| 3 | 2026-08-26 | `MockLLMClient` 从 module_harness/cli.py 移至 `llm/mock.py`（cli.py 保留 re-import） | 第二个消费者（MCP 服务器 --mock）确认，按库 AGENTS「出现第二消费者才抽取」规则（已实现） |
+ 
+ 预判缺口（MVP 不做，仅记录）：run 无 timeout/cancel API（max_ticks 唯一限制）；`Module` 无 `harness_overrides`（`SubModule` 有）；进程死亡 status.json 停 in running（MVP 用 stale 字段兜底）。
+ 
+ ## 测试策略
+ 
+ - pytest + pytest-asyncio + unittest.mock（库约定；pytest-asyncio 需手动安装，库 requirements 未列）。
+ - `conftest.py`：mock LLM（`complete = AsyncMock(return_value=LLMResponse(content='{"ok": true}', usage={}, finish_reason="end_turn"))`）、tmp_path 运行库、`SPECMODULE_HOME` / `SPECMODULE_PATH` monkeypatch 隔离；绝不触碰真实 `~/.specmodule`。
+ - `test_tools.py`：处理器直测——run 提交秒回 run_id → 等待后台完成 → status/review/peek 走真实磁盘 roundtrip（mock LLM 下 Module.run 真实执行，库测试先例）。
+ - `test_runner.py`：单写者（同 run_id 并发提交拒绝）、校验失败不建 task、运行中异常进注册表、mock 模式。
+ - `test_server.py`：in-process FastMCP 客户端冒烟——tools/list + 调用工具。
+diff --git a/pyproject.toml b/pyproject.toml
+new file mode 100644
+index 0000000..63d2b8d
+--- /dev/null
++++ b/pyproject.toml
+@@ -0,0 +1,19 @@
++[build-system]
++requires = ["setuptools>=68"]
++build-backend = "setuptools.build_meta"
++
++[project]
++name = "specmodule-mcp"
++version = "0.1.0"
++description = "SpecModule MCP 服务器（agent 消费通道，薄层零逻辑）"
++requires-python = ">=3.10"
++dependencies = ["mcp>=1.0,<2", "specmodule>=0.1.1"]
++
++[project.optional-dependencies]
++dev = ["pytest", "pytest-asyncio"]
++
++[project.scripts]
++specmodule-mcp = "specmodule_mcp.server:main"
++
++[tool.setuptools.packages.find]
++include = ["specmodule_mcp*"]
+diff --git a/roadmap.md b/roadmap.md
+index 6035ba9..dd49cc5 100644
+--- a/roadmap.md
++++ b/roadmap.md
+@@ -13,23 +13,24 @@
+ | 库接口 | 暴露为 |
+ |--------|--------|
+ | `query_run_status` | status 工具 |
+ | `build_timeline / timeline_to_dict` | review 工具 |
+ | `Module` 运行 | run 工具 |
+ | `checkpoint`（snapshot/resume/rollback） | 快照/续跑 工具 |
+ | `discover_modules` / `ModuleEntry` | module 注册/发现 |
+ 
+ ## 工具集路线图
+ 
+-- [ ] **run** — 按 module + spec 发起运行
+-- [ ] **status** — 查询运行状态
+-- [ ] **review** — 历史时间线 + 过滤（复用 `build_timeline`）
++- [x] **run** — 按 module + spec 发起运行（异步发起 + 后台执行）
++- [x] **status** — 查询运行状态（含 stale 提示）
++- [x] **review** — 历史时间线 + 过滤（复用 `build_timeline`）
++- [x] **peek** — 细粒度查询运行中 dict 特定键当前值（新增，见设计文档）
+ - [ ] **snapshot / resume / rollback** — 快照/回退/续跑
+ - [ ] **module list** — 列出可用 module 供 agent 选择
+ 
+ ## 协议选择
+ 
+ MCP 或 ACP，以生态成熟度与目标 agent 环境为准（二选一）。
+ 
+ ## 验收
+ 
+ M2 PPT module 开发启动：agent 通过 MCP 发起运行与审阅。
+diff --git a/specmodule_mcp/__init__.py b/specmodule_mcp/__init__.py
+new file mode 100644
+index 0000000..d2c6e3a
+--- /dev/null
++++ b/specmodule_mcp/__init__.py
+@@ -0,0 +1,3 @@
++"""SpecModule MCP 服务器——agent 消费通道（薄层零逻辑）。"""
++
++__version__ = "0.1.0"
+diff --git a/specmodule_mcp/config.py b/specmodule_mcp/config.py
+new file mode 100644
+index 0000000..190edb2
+--- /dev/null
++++ b/specmodule_mcp/config.py
+@@ -0,0 +1,47 @@
++"""服务器配置：CLI args + 环境变量 → ServerConfig（无配置文件）。"""
++
++from __future__ import annotations
++
++import argparse
++import os
++from dataclasses import dataclass, field
++from pathlib import Path
++
++
++@dataclass
++class ServerConfig:
++    base_dir: Path = field(default_factory=Path.cwd)      # 运行根目录
++    modules_dir: Path | None = None                        # module 搜索目录
++    stale_after_seconds: float = 600.0                     # status.stale 阈值
++
++    def apply_env(self) -> None:
++        """modules_dir 注入 SPECMODULE_PATH 头部（库 store 搜索链）。"""
++        if self.modules_dir is None:
++            return
++        existing = os.environ.get("SPECMODULE_PATH", "")
++        os.environ["SPECMODULE_PATH"] = (
++            str(self.modules_dir) + (os.pathsep + existing if existing else "")
++        )
++
++    @classmethod
++    def from_args(cls, argv: list[str] | None = None) -> "ServerConfig":
++        parser = argparse.ArgumentParser(prog="specmodule-mcp")
++        parser.add_argument("--base-dir", default=None,
++                            help="运行根目录（默认 $SPECMODULE_BASE_DIR 或 cwd）")
++        parser.add_argument("--modules-dir", default=None,
++                            help="module 搜索目录（追加到库搜索链头部）")
++        parser.add_argument("--stale-after-seconds", type=float, default=600.0,
++                            help="status.stale 判定阈值（秒，默认 600）")
++        args = parser.parse_args(argv)
++        base_dir = Path(
++            args.base_dir
++            or os.environ.get("SPECMODULE_BASE_DIR")
++            or Path.cwd()
++        )
++        cfg = cls(
++            base_dir=base_dir,
++            modules_dir=Path(args.modules_dir) if args.modules_dir else None,
++            stale_after_seconds=args.stale_after_seconds,
++        )
++        cfg.apply_env()
++        return cfg
+diff --git a/specmodule_mcp/runner.py b/specmodule_mcp/runner.py
+new file mode 100644
+index 0000000..8298baa
+--- /dev/null
++++ b/specmodule_mcp/runner.py
+@@ -0,0 +1,47 @@
++"""后台运行管理：run_id → asyncio.Task 注册表（单写者）。"""
++
++from __future__ import annotations
++
++import asyncio
++import logging
++from typing import Any, Awaitable, Callable
++
++log = logging.getLogger(__name__)
++
++
++class RunManager:
++    """run 工具的后台执行器。
++
++    submit 同步校验后建 task 立刻返回 run_id；task 内异常捕获进 error 表。
++    状态唯一来源是磁盘（run.sqlite + status.json）——task 不保存结果。
++    """
++
++    def __init__(self) -> None:
++        self._tasks: dict[str, asyncio.Task] = {}
++        self._errors: dict[str, str] = {}
++
++    def submit(
++        self, run_id: str, factory: Callable[[], Awaitable[None]]
++    ) -> dict[str, Any]:
++        """提交后台运行。同 run_id 未完成 → {"error": "already running"}。"""
++        task = self._tasks.get(run_id)
++        if task is not None and not task.done():
++            return {"error": f"already running: {run_id}"}
++        new_task = asyncio.create_task(self._execute(run_id, factory))
++        self._tasks[run_id] = new_task
++        return {"run_id": run_id, "accepted": True}
++
++    def error(self, run_id: str) -> str | None:
++        """运行异常信息（task 内部捕获后记录）。"""
++        return self._errors.get(run_id)
++
++    async def _execute(
++        self, run_id: str, factory: Callable[[], Awaitable[None]]
++    ) -> None:
++        try:
++            await factory()
++        except asyncio.CancelledError:
++            raise
++        except Exception as e:
++            self._errors[run_id] = f"{type(e).__name__}: {e}"
++            log.exception("run %s 失败", run_id)
+diff --git a/specmodule_mcp/server.py b/specmodule_mcp/server.py
+new file mode 100644
+index 0000000..0d14efd
+--- /dev/null
++++ b/specmodule_mcp/server.py
+@@ -0,0 +1,65 @@
++"""MCP 服务器入口：FastMCP 工具注册（stdio；HTTP 传输预留）。"""
++
++from __future__ import annotations
++
++import sys
++from typing import Any
++
++from mcp.server.fastmcp import FastMCP
++
++from . import tools
++from .config import ServerConfig
++from .runner import RunManager
++
++
++def build_server(cfg: ServerConfig) -> FastMCP:
++    """构造 FastMCP 实例并注册四个工具（处理器与传输解耦）。"""
++    manager = RunManager()
++    mcp = FastMCP("specmodule")
++
++    @mcp.tool()
++    def run(
++        module: str,
++        spec: str | None = None,
++        template: str | None = None,
++        tasklist: str | None = None,
++        max_ticks: int = 100,
++        run_id: str | None = None,
++        mock: bool = False,
++    ) -> dict[str, Any]:
++        """按 module + spec 发起运行（异步：立刻返回 run_id，后台执行）。"""
++        return tools.run_tool(manager, cfg, module, spec, template, tasklist,
++                              max_ticks, run_id, mock)
++
++    @mcp.tool()
++    def status(run_id: str) -> dict[str, Any]:
++        """查询运行状态（phase/tick/outputs/stale）。"""
++        return tools.status_tool(manager, cfg, run_id)
++
++    @mcp.tool()
++    def peek(run_id: str, path: str, max_chars: int = 20000) -> dict[str, Any]:
++        """查询运行中 dict 特定键的当前值（dot-path：outputs.<node>.<key> 等）。"""
++        return tools.peek_tool(cfg, run_id, path, max_chars)
++
++    @mcp.tool()
++    def review(
++        run_id: str,
++        tick: int | None = None,
++        node: str | None = None,
++        failed_only: bool = False,
++    ) -> dict[str, Any]:
++        """历史时间线（可选 tick/node/failed_only 过滤）。"""
++        return tools.review_tool(cfg, run_id, tick, node, failed_only)
++
++    return mcp
++
++
++def main(argv: list[str] | None = None) -> int:
++    cfg = ServerConfig.from_args(argv)
++    mcp = build_server(cfg)
++    mcp.run(transport="stdio")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/specmodule_mcp/tools.py b/specmodule_mcp/tools.py
+new file mode 100644
+index 0000000..e97a7b9
+--- /dev/null
++++ b/specmodule_mcp/tools.py
+@@ -0,0 +1,225 @@
++"""传输无关工具处理器：run / status / peek / review（薄封装，零业务逻辑）。
++
++签名只用 JSON 可序列化参数、返回 JSON 可序列化 dict——不依赖 MCP SDK 类型。
++"""
++
++from __future__ import annotations
++
++import json
++import time
++import uuid
++from typing import Any
++
++from llm.client import create_llm_client
++from llm.config import LLMConfig
++from llm.mock import MockLLMClient
++from module_harness import HarnessRegistry, Module, discover_modules
++from module_harness.events import EventBus
++from module_harness.spec import Tasklist
++from module_harness.status import query_run_status
++from module_harness.store import resolve_module, store_home
++from module_harness.query import (
++    build_timeline,
++    filter_failed,
++    filter_node,
++    filter_tick,
++    query_value,
++    timeline_to_dict,
++)
++from module_harness.translator import TemplateLoader
++
++from .config import ServerConfig
++from .runner import RunManager
++
++
++def _build_llm_client(mock: bool) -> Any:
++    """--mock 用假客户端；否则从环境加载（失败提示 --mock）。"""
++    if mock:
++        return MockLLMClient()
++    try:
++        config = LLMConfig.from_env(store_root=store_home())
++    except ValueError as e:
++        raise ValueError(f"LLM 环境配置失败: {e}\n提示：可加 mock=true 免 key 冒烟")
++    if not config.is_configured:
++        raise ValueError("LLM 未配置 API key——请配置 config.json + .env，或加 mock=true")
++    return create_llm_client(config)
++
++
++def _resolve_entry(module: str) -> Any:
++    """按库搜索链解析 entry 模块；packed 形态 MVP 不支持。"""
++    src = resolve_module(module)
++    if src is None:
++        raise ValueError(f"模块 '{module}' 未找到")
++    if src.is_packed:
++        raise ValueError(f"模块 '{module}' 为 packed 形态——MVP 仅支持 entry 模块")
++    entries = discover_modules(src.path.parent)
++    entry = entries.get(module)
++    if entry is None:
++        raise ValueError(f"模块 '{module}' 入口解析失败")
++    return entry
++
++
++def _parse_json_arg(raw: str | None, label: str) -> dict[str, Any] | None:
++    if raw is None:
++        return None
++    try:
++        data = json.loads(raw)
++    except json.JSONDecodeError as e:
++        raise ValueError(f"{label} 不是合法 JSON: {e}")
++    if not isinstance(data, dict):
++        raise ValueError(f"{label} 必须是 JSON 对象")
++    return data
++
++
++def run_tool(
++    manager: RunManager,
++    cfg: ServerConfig,
++    module: str,
++    spec: str | None = None,
++    template: str | None = None,
++    tasklist: str | None = None,
++    max_ticks: int = 100,
++    run_id: str | None = None,
++    mock: bool = False,
++) -> dict[str, Any]:
++    """异步发起运行：同步校验通过 → 后台 task → 立刻返回 run_id。"""
++    if template and tasklist:
++        return {"error": "template 与 tasklist 互斥——只能二选一"}
++    try:
++        entry = _resolve_entry(module)
++        spec_data = _parse_json_arg(spec, "spec")
++        if spec_data is None:
++            spec_data = entry.default_spec
++        if spec_data is None:
++            return {"error": "ValueError: 缺少 spec——请传 spec 或配置 default_spec"}
++        template_name = template or entry.default_template
++        if tasklist is None and template_name not in entry.templates:
++            available = ", ".join(sorted(entry.templates))
++            return {"error": f"ValueError: 模板 '{template_name}' 未注册——可用: {available}"}
++        tasklist_obj = None
++        if tasklist is not None:
++            data = _parse_json_arg(tasklist, "tasklist")
++            tasklist_obj = Tasklist.from_json(data)
++        llm_client = _build_llm_client(mock)
++    except ValueError as e:
++        return {"error": f"ValueError: {e}"}
++    rid = run_id or f"mod_{uuid.uuid4().hex[:8]}"
++    return manager.submit(rid, lambda: _execute_run(
++        cfg, entry, spec_data, template_name, tasklist_obj,
++        max_ticks, llm_client, rid,
++    ))
++
++
++async def _execute_run(
++    cfg: ServerConfig,
++    entry: Any,
++    spec_data: dict[str, Any],
++    template_name: str | None,
++    tasklist_obj: Tasklist | None,
++    max_ticks: int,
++    llm_client: Any,
++    rid: str,
++) -> None:
++    """后台执行：接线与库 CLI _cmd_run 一致 + base_dir 落盘。"""
++    loader = TemplateLoader()
++    for name, data in entry.templates.items():
++        loader.register(name, data)
++    event_bus = EventBus()
++    if entry.build_registry is not None:
++        registry = entry.build_registry(llm_client, template_name, event_bus)
++    else:
++        registry = HarnessRegistry(llm_client=llm_client, event_bus=event_bus)
++    # Module 二选一不变量：tasklist 覆盖时 template_name 置 None（同 CLI）
++    mod = Module(
++        spec=spec_data,
++        template_name=None if tasklist_obj is not None else template_name,
++        tasklist=tasklist_obj,
++        llm_client=llm_client,
++        event_bus=event_bus,
++        template_loader=loader,
++        module_id=rid,
++        base_dir=cfg.base_dir,
++        registry=registry,
++        review_harness=entry.review_harness,
++        modules=entry.submodules,
++    )
++    try:
++        await mod.run(max_ticks=max_ticks)
++    finally:
++        mod.close()
++
++
++def status_tool(manager: RunManager, cfg: ServerConfig, run_id: str) -> dict[str, Any]:
++    """查询运行状态：query_run_status 全字段 + stale 提示。"""
++    st = query_run_status(run_id, base_dir=cfg.base_dir)
++    if st is None:
++        err = manager.error(run_id)
++        return {"error": err} if err else {"error": f"run not found: {run_id}"}
++    out: dict[str, Any] = {
++        "module_id": st.module_id,
++        "phase": st.phase,
++        "status": st.status,
++        "tick": st.tick,
++        "fireable": list(st.fireable),
++        "fired": list(st.fired),
++        "outputs": st.outputs,
++        "node_states": st.node_states,
++        "error": st.error,
++        "updated_at": st.updated_at,
++    }
++    out["stale"] = (
++        st.phase == "running"
++        and (time.time() - st.updated_at) > cfg.stale_after_seconds
++    )
++    if st.error is None:
++        bgerr = manager.error(run_id)
++        if bgerr:
++            out["error"] = bgerr
++    return out
++
++
++def peek_tool(
++    cfg: ServerConfig,
++    run_id: str,
++    path: str,
++    max_chars: int = 20000,
++) -> dict[str, Any]:
++    """细粒度查询：运行中 dict 特定键的当前值（dot-path 寻址）。"""
++    res = query_value(run_id, path, base_dir=cfg.base_dir)
++    if res is None:
++        return {"error": f"run not found: {run_id}"}
++    if not res.found:
++        return {"error": f"path not found: {path}", "available": res.available}
++    value = res.value
++    truncated = False
++    if max_chars is not None and value is not None:
++        text = json.dumps(value, ensure_ascii=False, default=str)
++        if len(text) > max_chars:
++            value = text[:max_chars]
++            truncated = True
++    out: dict[str, Any] = {
++        "run_id": run_id, "tick": res.tick, "path": path, "value": value,
++    }
++    if truncated:
++        out["truncated"] = True
++    return out
++
++
++def review_tool(
++    cfg: ServerConfig,
++    run_id: str,
++    tick: int | None = None,
++    node: str | None = None,
++    failed_only: bool = False,
++) -> dict[str, Any]:
++    """历史时间线（可选 tick/node/failed 过滤）。"""
++    tl = build_timeline(run_id, base_dir=cfg.base_dir)
++    if tl is None:
++        return {"error": f"no timeline: {run_id}"}
++    if tick is not None:
++        tl = filter_tick(tl, tick)
++    if node is not None:
++        tl = filter_node(tl, node)
++    if failed_only:
++        tl = filter_failed(tl)
++    return timeline_to_dict(tl)
+diff --git a/tests/conftest.py b/tests/conftest.py
+new file mode 100644
+index 0000000..ffb7fa5
+--- /dev/null
++++ b/tests/conftest.py
+@@ -0,0 +1,30 @@
++"""共享 fixtures：cfg（tmp 运行根 + tutorial modules 搜索路径）。"""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++import pytest
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++LIB_MODULES = (
++    REPO_ROOT.parent / "SpecModule" / "examples" / "tutorial" / "modules"
++)
++
++
++@pytest.fixture
++def cfg(tmp_path, monkeypatch):
++    from specmodule_mcp.config import ServerConfig
++
++    monkeypatch.delenv("SPECMODULE_PATH", raising=False)
++    monkeypatch.setenv("SPECMODULE_HOME", str(tmp_path / "home"))
++    c = ServerConfig(base_dir=tmp_path, modules_dir=LIB_MODULES)
++    c.apply_env()
++    return c
++
++
++@pytest.fixture
++def modules_path():
++    """tutorial summarizer 模块所在目录（真实库 fixture，只读）。"""
++    assert LIB_MODULES.is_dir(), f"缺少 tutorial 模块: {LIB_MODULES}"
++    return LIB_MODULES
+diff --git a/tests/test_config.py b/tests/test_config.py
+new file mode 100644
+index 0000000..fa3117d
+--- /dev/null
++++ b/tests/test_config.py
+@@ -0,0 +1,47 @@
++"""ServerConfig：CLI args + 环境变量解析。"""
++
++import os
++
++from specmodule_mcp.config import ServerConfig
++
++
++def test_defaults_to_cwd(tmp_path, monkeypatch):
++    monkeypatch.chdir(tmp_path)
++    monkeypatch.delenv("SPECMODULE_BASE_DIR", raising=False)
++    cfg = ServerConfig.from_args([])
++    assert cfg.base_dir == tmp_path
++    assert cfg.stale_after_seconds == 600.0
++    assert cfg.modules_dir is None
++
++
++def test_base_dir_env_fallback(tmp_path, monkeypatch):
++    monkeypatch.setenv("SPECMODULE_BASE_DIR", str(tmp_path))
++    cfg = ServerConfig.from_args([])
++    assert cfg.base_dir == tmp_path
++
++
++def test_base_dir_arg_beats_env(tmp_path, monkeypatch):
++    monkeypatch.setenv("SPECMODULE_BASE_DIR", str(tmp_path / "env"))
++    cfg = ServerConfig.from_args(["--base-dir", str(tmp_path / "arg")])
++    assert cfg.base_dir == tmp_path / "arg"
++
++
++def test_modules_dir_injects_specmodule_path(tmp_path, monkeypatch):
++    monkeypatch.delenv("SPECMODULE_PATH", raising=False)
++    mods = tmp_path / "mods"
++    cfg = ServerConfig.from_args(["--modules-dir", str(mods)])
++    assert cfg.modules_dir == mods
++    assert os.environ["SPECMODULE_PATH"] == str(mods)
++
++
++def test_modules_dir_prepends_existing(tmp_path, monkeypatch):
++    monkeypatch.setenv("SPECMODULE_PATH", "/existing")
++    mods = tmp_path / "mods"
++    ServerConfig.from_args(["--modules-dir", str(mods)])
++    parts = os.environ["SPECMODULE_PATH"].split(os.pathsep)
++    assert parts[0] == str(mods) and parts[1] == "/existing"
++
++
++def test_stale_after_seconds_arg():
++    cfg = ServerConfig.from_args(["--stale-after-seconds", "30"])
++    assert cfg.stale_after_seconds == 30.0
+diff --git a/tests/test_runner.py b/tests/test_runner.py
+new file mode 100644
+index 0000000..791d2a7
+--- /dev/null
++++ b/tests/test_runner.py
+@@ -0,0 +1,61 @@
++"""RunManager：后台任务生命周期、单写者、异常捕获。"""
++
++import asyncio
++
++import pytest
++
++from specmodule_mcp.runner import RunManager
++
++
++@pytest.mark.asyncio
++async def test_submit_returns_run_id_and_executes():
++    m = RunManager()
++    called = []
++
++    async def factory():
++        called.append(1)
++
++    res = m.submit("r1", factory)
++    assert res == {"run_id": "r1", "accepted": True}
++    await asyncio.sleep(0.02)
++    assert called == [1]
++
++
++@pytest.mark.asyncio
++async def test_duplicate_running_rejected():
++    m = RunManager()
++    started = asyncio.Event()
++
++    async def factory():
++        started.set()
++        await asyncio.Event().wait()   # 挂住直到被取消
++
++    m.submit("r1", factory)
++    await started.wait()
++    assert m.submit("r1", factory) == {"error": "already running: r1"}
++    for t in m._tasks.values():
++        t.cancel()
++
++
++@pytest.mark.asyncio
++async def test_error_captured():
++    m = RunManager()
++
++    async def factory():
++        raise ValueError("boom")
++
++    m.submit("r1", factory)
++    await asyncio.sleep(0.02)
++    assert m.error("r1") == "ValueError: boom"
++
++
++@pytest.mark.asyncio
++async def test_finished_allows_resubmit():
++    m = RunManager()
++
++    async def factory():
++        pass
++
++    m.submit("r1", factory)
++    await asyncio.sleep(0.02)
++    assert m.submit("r1", factory)["accepted"] is True
+diff --git a/tests/test_server.py b/tests/test_server.py
+new file mode 100644
+index 0000000..080dd5a
+--- /dev/null
++++ b/tests/test_server.py
+@@ -0,0 +1,66 @@
++"""协议层冒烟：子进程 stdio MCP 会话 → 工具注册 + 调用。"""
++
++import asyncio
++import json
++import os
++import sys
++from pathlib import Path
++
++import pytest
++
++from mcp import ClientSession, StdioServerParameters
++from mcp.client.stdio import stdio_client
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++LIB_MODULES = (
++    REPO_ROOT.parent / "SpecModule" / "examples" / "tutorial" / "modules"
++)
++
++
++async def _call_text(session, name, args):
++    """调用工具并解析返回的 JSON 文本（错误以 dict error 键呈现）。"""
++    result = await session.call_tool(name, args)
++    assert result.isError is False
++    return json.loads(result.content[0].text)
++
++
++@pytest.mark.asyncio
++async def test_protocol_smoke(tmp_path):
++    env = dict(os.environ)
++    env["SPECMODULE_PATH"] = str(LIB_MODULES)
++    env["SPECMODULE_HOME"] = str(tmp_path / "home")
++    params = StdioServerParameters(
++        command=sys.executable,
++        args=["-m", "specmodule_mcp.server",
++              "--base-dir", str(tmp_path / "runs"),
++              "--modules-dir", str(LIB_MODULES)],
++        env=env,
++    )
++    async with stdio_client(params) as (read, write):
++        async with ClientSession(read, write) as session:
++            await session.initialize()
++            listed = await session.list_tools()
++            names = {t.name for t in listed.tools}
++            assert {"run", "status", "peek", "review"} <= names
++
++            # 不存在的 run → 结构化 error（协议级 isError=False，业务 error 在 dict）
++            res = await _call_text(session, "status", {"run_id": "mod_nope"})
++            assert res["error"] == "run not found: mod_nope"
++
++            # 端到端：发起 → 轮询 → 审阅
++            res = await _call_text(session, "run", {
++                "module": "summarizer", "mock": True, "run_id": "proto_1",
++            })
++            assert res["accepted"] is True
++            for _ in range(100):
++                st = await _call_text(session, "status", {"run_id": "proto_1"})
++                if st.get("phase") in ("done", "aborted"):
++                    break
++                await asyncio.sleep(0.05)
++            assert st["phase"] == "done", st
++            pk = await _call_text(session, "peek", {
++                "run_id": "proto_1", "path": "outputs.B.summary",
++            })
++            assert pk["value"] == "mock"
++            rv = await _call_text(session, "review", {"run_id": "proto_1"})
++            assert {e["node"] for e in rv["entries"]} == {"A", "B"}
+diff --git a/tests/test_tools_peek_review.py b/tests/test_tools_peek_review.py
+new file mode 100644
+index 0000000..f9b0bb2
+--- /dev/null
++++ b/tests/test_tools_peek_review.py
+@@ -0,0 +1,89 @@
++"""peek_tool / review_tool：细粒度查询与时间线审阅。"""
++
++import asyncio
++import json
++
++import pytest
++
++from specmodule_mcp import tools
++from specmodule_mcp.runner import RunManager
++
++
++async def _completed_run(cfg, run_id="smoke_peek"):
++    m = RunManager()
++    assert tools.run_tool(m, cfg, module="summarizer", mock=True,
++                          run_id=run_id)["accepted"] is True
++    for _ in range(100):
++        st = tools.status_tool(m, cfg, run_id)
++        if st.get("phase") in ("done", "aborted"):
++            break
++        await asyncio.sleep(0.05)
++    assert st["phase"] == "done", st
++    return m, run_id
++
++
++@pytest.mark.asyncio
++async def test_peek_output_key(cfg, modules_path):
++    _, rid = await _completed_run(cfg)
++    res = tools.peek_tool(cfg, rid, "outputs.B.summary")
++    assert res["value"] == "mock"
++    assert res["tick"] is not None
++    assert res["path"] == "outputs.B.summary"
++
++
++@pytest.mark.asyncio
++async def test_peek_state_llm_raw(cfg, modules_path):
++    _, rid = await _completed_run(cfg)
++    res = tools.peek_tool(cfg, rid, "state.A._llm_raw")
++    raw = json.loads(res["value"])
++    assert raw["summary"] == "mock"
++
++
++@pytest.mark.asyncio
++async def test_peek_missing_path_available(cfg, modules_path):
++    _, rid = await _completed_run(cfg)
++    res = tools.peek_tool(cfg, rid, "outputs.B.nope")
++    assert res["error"].startswith("path not found")
++    assert "summary" in res["available"]
++
++
++@pytest.mark.asyncio
++async def test_peek_unknown_run(cfg, modules_path):
++    res = tools.peek_tool(cfg, "mod_nope", "phase")
++    assert res == {"error": "run not found: mod_nope"}
++
++
++@pytest.mark.asyncio
++async def test_peek_truncation(cfg, modules_path):
++    _, rid = await _completed_run(cfg)
++    res = tools.peek_tool(cfg, rid, "outputs.B", max_chars=10)
++    assert res["truncated"] is True
++    assert len(res["value"]) == 10
++
++
++@pytest.mark.asyncio
++async def test_review_shape_and_filters(cfg, modules_path):
++    _, rid = await _completed_run(cfg)
++    tl = tools.review_tool(cfg, rid)
++    assert set(tl) == {"module_id", "latest_tick", "entries"}
++    assert {e["node"] for e in tl["entries"]} == {"A", "B"}
++    assert all(e["status"] == "ok" for e in tl["entries"])
++    only_b = tools.review_tool(cfg, rid, node="B")
++    assert [e["node"] for e in only_b["entries"]] == ["B"]
++    failed = tools.review_tool(cfg, rid, failed_only=True)
++    assert failed["entries"] == []
++    # tick 过滤分支（公开参数）：过滤后全部为该 tick，latest_tick 重算
++    ticks = {e["tick"] for e in tl["entries"]}
++    one_tick = next(iter(ticks))
++    t = tools.review_tool(cfg, rid, tick=one_tick)
++    assert t["entries"] and all(e["tick"] == one_tick for e in t["entries"])
++    assert t["latest_tick"] == one_tick
++    # 组合过滤（tick+node+failed_only）为交集语义：B 恒 ok → 空
++    combined = tools.review_tool(cfg, rid, tick=one_tick, node="B", failed_only=True)
++    assert combined["entries"] == []
++
++
++@pytest.mark.asyncio
++async def test_review_unknown_run(cfg, modules_path):
++    res = tools.review_tool(cfg, "mod_nope")
++    assert res == {"error": "no timeline: mod_nope"}
+diff --git a/tests/test_tools_run_status.py b/tests/test_tools_run_status.py
+new file mode 100644
+index 0000000..54ffd10
+--- /dev/null
++++ b/tests/test_tools_run_status.py
+@@ -0,0 +1,114 @@
++"""run_tool / status_tool：提交、校验、状态查询、stale。"""
++
++import asyncio
++import json
++import time
++
++import pytest
++
++from specmodule_mcp import tools
++from specmodule_mcp.runner import RunManager
++
++
++@pytest.mark.asyncio
++async def test_run_accepts_then_status_done(cfg, modules_path):
++    m = RunManager()
++    res = tools.run_tool(m, cfg, module="summarizer", mock=True,
++                         run_id="smoke_1")
++    assert res == {"run_id": "smoke_1", "accepted": True}
++    st = {}
++    for _ in range(100):
++        st = tools.status_tool(m, cfg, "smoke_1")
++        if st.get("phase") in ("done", "aborted"):
++            break
++        await asyncio.sleep(0.05)
++    assert st["phase"] == "done", st
++    assert st["outputs"]["B"]["summary"] == "mock"
++
++
++@pytest.mark.asyncio
++async def test_run_custom_spec_and_template(cfg, modules_path):
++    m = RunManager()
++    res = tools.run_tool(m, cfg, module="summarizer", spec='{"text": "x", "max_words": 5}',
++                         template="summarize", mock=True, run_id="smoke_2")
++    assert res["accepted"] is True
++    for _ in range(100):
++        st = tools.status_tool(m, cfg, "smoke_2")
++        if st.get("phase") in ("done", "aborted"):
++            break
++        await asyncio.sleep(0.05)
++    assert st["phase"] == "done", st
++
++
++def test_run_unknown_module_sync_error(cfg, modules_path):
++    m = RunManager()
++    res = tools.run_tool(m, cfg, module="nope", mock=True)
++    assert res["error"].startswith("ValueError: 模块 'nope' 未找到")
++
++
++def test_run_bad_spec_json_sync_error(cfg, modules_path):
++    m = RunManager()
++    res = tools.run_tool(m, cfg, module="summarizer", spec="{not json", mock=True)
++    assert "不是合法 JSON" in res["error"]
++
++
++def test_run_template_tasklist_mutex_sync_error(cfg, modules_path):
++    m = RunManager()
++    res = tools.run_tool(m, cfg, module="summarizer", template="summarize",
++                         tasklist='{"Tasks": {}, "Flow": ""}', mock=True)
++    assert "互斥" in res["error"]
++
++
++def test_run_unknown_template_sync_error(cfg, modules_path):
++    m = RunManager()
++    res = tools.run_tool(m, cfg, module="summarizer", template="nope", mock=True)
++    assert "未注册" in res["error"]
++
++
++def test_run_bad_tasklist_json_sync_error(cfg, modules_path):
++    m = RunManager()
++    res = tools.run_tool(m, cfg, module="summarizer",
++                         tasklist="{bad", mock=True)
++    assert "不是合法 JSON" in res["error"]
++
++
++@pytest.mark.asyncio
++async def test_duplicate_submit_rejected(cfg, modules_path):
++    m = RunManager()
++    assert tools.run_tool(m, cfg, module="summarizer", mock=True,
++                          run_id="dup_1")["accepted"] is True
++    # 同一事件循环 tick 内二次提交：首个 task 尚未执行完 → 拒绝
++    res = tools.run_tool(m, cfg, module="summarizer", mock=True, run_id="dup_1")
++    assert res == {"error": "already running: dup_1"}
++
++
++def test_status_not_found(cfg, modules_path):
++    m = RunManager()
++    assert tools.status_tool(m, cfg, "mod_nope") == {
++        "error": "run not found: mod_nope"
++    }
++
++
++def test_status_stale_when_old_running(cfg, modules_path, tmp_path):
++    m = RunManager()
++    run_dir = tmp_path / ".specmodule" / "runs" / "old_run"
++    run_dir.mkdir(parents=True)
++    (run_dir / "status.json").write_text(json.dumps({
++        "module_id": "old_run", "phase": "running", "error": None,
++        "updated_at": time.time() - 3600,
++    }), encoding="utf-8")
++    st = tools.status_tool(m, cfg, "old_run")
++    assert st["phase"] == "running"
++    assert st["stale"] is True
++
++
++def test_status_not_stale_when_fresh(cfg, modules_path, tmp_path):
++    m = RunManager()
++    run_dir = tmp_path / ".specmodule" / "runs" / "fresh_run"
++    run_dir.mkdir(parents=True)
++    (run_dir / "status.json").write_text(json.dumps({
++        "module_id": "fresh_run", "phase": "running", "error": None,
++        "updated_at": time.time(),
++    }), encoding="utf-8")
++    st = tools.status_tool(m, cfg, "fresh_run")
++    assert st["stale"] is False

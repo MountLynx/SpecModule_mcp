@@ -1,0 +1,125 @@
+diff --git a/llm/__init__.py b/llm/__init__.py
+index aeba617..7649fc4 100644
+--- a/llm/__init__.py
++++ b/llm/__init__.py
+@@ -2,20 +2,22 @@
+ 
+ from .config import LLMConfig
+ from .client import (
+     LLMError,
+     AnthropicClient,
+     OpenAIClient,
+     Message,
+     LLMResponse,
+     create_llm_client,
+ )
++from .mock import MockLLMClient
+ 
+ __all__ = [
+     "LLMConfig",
+     "LLMError",
+     "AnthropicClient",
+     "OpenAIClient",
+     "Message",
+     "LLMResponse",
+     "create_llm_client",
++    "MockLLMClient",
+ ]
+diff --git a/llm/mock.py b/llm/mock.py
+new file mode 100644
+index 0000000..414abbf
+--- /dev/null
++++ b/llm/mock.py
+@@ -0,0 +1,26 @@
++"""Mock LLM 客户端：--mock / 测试用假客户端（免 key 免网络）。"""
++
++from __future__ import annotations
++
++import json
++from typing import Any
++
++from .client import LLMResponse
++
++
++class MockLLMClient:
++    """通用假客户端：output_format=json_object 时返回宽松合法 JSON。
++
++    翻译通道（script 翻译器）不经 LLM，天然可用；json_object 输出可通过
++    OutputValidator；text 输出为占位文本。
++    """
++
++    async def complete(self, **kwargs: Any) -> LLMResponse:
++        fmt = kwargs.get("output_format") or {}
++        if fmt.get("type") == "json_object":
++            content = json.dumps(
++                {"result": "mock output", "summary": "mock", "issues": []}
++            )
++        else:
++            content = "mock output"
++        return LLMResponse(content=content)
+diff --git a/module_harness/cli.py b/module_harness/cli.py
+index f0c527b..ad516db 100644
+--- a/module_harness/cli.py
++++ b/module_harness/cli.py
+@@ -23,21 +23,21 @@ from __future__ import annotations
+ 
+ import argparse
+ import asyncio
+ import json
+ import sys
+ from dataclasses import asdict
+ from pathlib import Path
+ from typing import Any
+ 
+ from llm import LLMConfig, create_llm_client
+-from llm.client import LLMResponse
++from llm.mock import MockLLMClient
+ 
+ from tickflow.persistence import SqliteBackend
+ 
+ from .checkpoint import ModuleInputStore, ResumeError
+ from .entry import discover_modules
+ from .events import EventBus
+ from .feed import RunFeedServer
+ from .graph_builder import TasklistTranslator
+ from .module import Module, _persist_dir
+ from .query import (
+@@ -52,38 +52,20 @@ from .query import (
+     timeline_to_dict,
+ )
+ from .registry import HarnessRegistry
+ from .scaffold import scaffold, scaffold_dir
+ from . import store
+ from .spec import Spec, Tasklist
+ from .status import query_run_status
+ from .translator import TemplateLoader
+ 
+ 
+-class MockLLMClient:
+-    """--mock 冒烟用：通用假客户端（免 key / 免网络）。
+-
+-    output_format=json_object 时返回宽松合法 JSON（通过 validator）；text
+-    时返回占位文本。翻译通道（script 翻译器）不经 LLM，天然可用。
+-    """
+-
+-    async def complete(self, **kwargs: Any) -> LLMResponse:
+-        fmt = kwargs.get("output_format") or {}
+-        if fmt.get("type") == "json_object":
+-            content = json.dumps(
+-                {"result": "mock output", "summary": "mock", "issues": []}
+-            )
+-        else:
+-            content = "mock output"
+-        return LLMResponse(content=content)
+-
+-
+ def _preview(value: Any, width: int = 80) -> str:
+     """产出预览：JSON 序列化（失败回退 str）→ 单行 → 截断。"""
+     if value is None:
+         return ""
+     try:
+         text = json.dumps(value, ensure_ascii=False)
+     except (TypeError, ValueError):
+         text = str(value)
+     text = " ".join(text.split())
+     return text if len(text) <= width else text[:width] + "…"

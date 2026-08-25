@@ -50,7 +50,7 @@ async def test_error_captured():
 
 
 @pytest.mark.asyncio
-async def test_finished_allows_resubmit():
+async def test_finished_rejects_resubmit():
     m = RunManager()
 
     async def factory():
@@ -58,4 +58,4 @@ async def test_finished_allows_resubmit():
 
     m.submit("r1", factory)
     await asyncio.sleep(0.02)
-    assert m.submit("r1", factory)["accepted"] is True
+    assert m.submit("r1", factory) == {"error": "already completed: r1"}

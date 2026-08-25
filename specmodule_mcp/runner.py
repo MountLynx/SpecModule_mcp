@@ -23,10 +23,12 @@ class RunManager:
     def submit(
         self, run_id: str, factory: Callable[[], Awaitable[None]]
     ) -> dict[str, Any]:
-        """提交后台运行。同 run_id 未完成 → {"error": "already running"}。"""
+        """提交后台运行。同 run_id：未完成 → {"error": "already running"}；已完成 → {"error": "already completed"}。"""
         task = self._tasks.get(run_id)
         if task is not None and not task.done():
             return {"error": f"already running: {run_id}"}
+        if task is not None:
+            return {"error": f"already completed: {run_id}"}
         new_task = asyncio.create_task(self._execute(run_id, factory))
         self._tasks[run_id] = new_task
         return {"run_id": run_id, "accepted": True}

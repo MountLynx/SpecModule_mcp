@@ -7,7 +7,7 @@ name = "specmodule-mcp"
 version = "0.1.0"
 description = "SpecModule MCP 服务器（agent 消费通道，薄层零逻辑）"
 requires-python = ">=3.10"
-dependencies = ["mcp>=1.0,<2", "specmodule>=0.1.1"]
+dependencies = ["mcp>=1.0,<2", "specmodule>=0.1.2"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio"]

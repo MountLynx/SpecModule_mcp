@@ -1,0 +1,285 @@
+diff --git a/module_harness/module.py b/module_harness/module.py
+index f776536..ce8c1eb 100644
+--- a/module_harness/module.py
++++ b/module_harness/module.py
+@@ -25,53 +25,55 @@ from .checkpoint import (
+     ModuleInputStore,
+     ResumeError,
+     check_resume_compat,
+     tasklist_from_dict,
+     tasklist_to_dict,
+ )
+ 
+ log = logging.getLogger(__name__)
+ 
+ 
+-def _persist_dir(module_id: str) -> Path:
+-    """``<工作目录>/.specmodule/runs/<run_id>/run.sqlite``（D9）。
++def _persist_dir(module_id: str, base_dir: Path | None = None) -> Path:
++    """``<base_dir>/.specmodule/runs/<run_id>/run.sqlite``（D9）。
+ 
+     run_id = module_id：一个任务一次运行一个子目录、一个独立 SQLite 数据库。
++    base_dir 缺省 = 当前工作目录。
+     """
+-    return Path.cwd() / ".specmodule" / "runs" / module_id / "run.sqlite"
++    return (base_dir or Path.cwd()) / ".specmodule" / "runs" / module_id / "run.sqlite"
+ 
+ 
+-def _status_path(module_id: str) -> Path:
+-    """``<工作目录>/.specmodule/runs/<module_id>/status.json``（roadmap #7）。
++def _status_path(module_id: str, base_dir: Path | None = None) -> Path:
++    """``<base_dir>/.specmodule/runs/<module_id>/status.json``（roadmap #7）。
+ 
+     阶段级运行状态文件：与 run.sqlite 同目录，跨进程查询的轻量通道。
+     """
+-    return Path.cwd() / ".specmodule" / "runs" / module_id / "status.json"
++    return (base_dir or Path.cwd()) / ".specmodule" / "runs" / module_id / "status.json"
+ 
+ 
+ class Module:
+     """SpecModule 的核心编排器。
+ 
+     spec + template → 翻译 → tasklist → tickflow Graph + registry → AsyncRunner
+     或 spec + tasklist（自定义）→ 校验 + 一致性审核 → AsyncRunner。
+     """
+ 
+     def __init__(
+         self,
+         spec: dict[str, Any],
+         *,
+         template_name: str | None = None,
+         tasklist: Tasklist | None = None,
+         llm_client: Any,
+         event_bus: EventBus | None = None,
+         template_loader: TemplateLoader | None = None,
+         module_id: str | None = None,
++        base_dir: Path | None = None,
+         registry: HarnessRegistry | None = None,
+         review_harness: str | None = "spec_tasklist_review",
+         keep_records: bool = True,
+         persist: bool = True,
+         status_file: bool = True,
+         modules: dict[str, Any] | None = None,
+         hooks: dict | None = None,
+     ) -> None:
+         if (template_name is None) == (tasklist is None):
+             raise ValueError("template_name 与 tasklist 必须且只能传一个")
+@@ -81,20 +83,21 @@ class Module:
+         self.review_harness = review_harness
+         self.keep_records = keep_records
+         # True（默认）：构造 .specmodule/runs/<run_id>/run.sqlite 持久 backend（D9）
+         # False：快速模式——NullBackend 全内存，零落盘零 I/O（D7 语义正式化）
+         self.persist = persist
+         # True（默认）：写 .specmodule/runs/<module_id>/status.json
+         # （阶段级，跨进程查询通道）；False：零残留（快速模式可用）
+         self.status_file = status_file
+         self.review_result: ConsistencyReport | None = None
+         self.module_id = module_id or f"mod_{uuid.uuid4().hex[:8]}"
++        self._base_dir = base_dir or Path.cwd()
+         self._llm_client = llm_client
+         # submodule 引用解析表 {tasklist 名: SubModule 类}：TasklistValidator 校验
+         # submodule 节点（T2）与 TasklistTranslator 构建嵌套子图（T6）共用
+         self._modules = dict(modules or {})
+         # runner hooks 透传（观察通道）：{hook名: async/sync 回调}，构造
+         # runner 后注册。CLI 实时显示使用 on_tick_start/on_fire。
+         self._hooks = dict(hooks or {})
+ 
+         if registry is not None:
+             self._reg = registry
+@@ -117,21 +120,21 @@ class Module:
+     # ------------------------------------------------------------------
+ 
+     def _write_phase(self, phase: str, error: str | None = None) -> None:
+         """原子写 status.json（tmp + os.replace）。失败仅 log，不阻断运行。
+ 
+         phase 取值：idle/translating/reviewing/building/ready/running/
+         done/aborted/cancelled。status_file=False 时不写盘（零残留）。
+         """
+         if not self.status_file:
+             return
+-        path = _status_path(self.module_id)
++        path = _status_path(self.module_id, self._base_dir)
+         tmp = path.with_suffix(".json.tmp")
+         try:
+             tmp.parent.mkdir(parents=True, exist_ok=True)
+             tmp.write_text(
+                 json.dumps({
+                     "module_id": self.module_id,
+                     "phase": phase,
+                     "error": error,
+                     "updated_at": time.time(),
+                 }, ensure_ascii=False),
+@@ -186,21 +189,21 @@ class Module:
+                 raise ValueError(f"模板 '{self.template_name}' 未找到")
+             tasklist = await self._translator.translate(self.spec, template)
+         self._write_phase("building")
+         builder = TasklistTranslator(
+             self._reg, self.module_id,
+             modules=self._modules, llm_client=self._llm_client,
+         )
+         graph, reg = builder.build(tasklist, spec=self.spec)
+         self._last_tasklist = tasklist
+         backend = (
+-            SqliteBackend(_persist_dir(self.module_id))
++            SqliteBackend(_persist_dir(self.module_id, self._base_dir))
+             if self.persist
+             else NullBackend()
+         )
+         self._write_phase("ready")
+         runner = AsyncRunner(
+             graph,
+             registry=reg,
+             keep_records=self.keep_records,
+             backend=backend,
+             session_id=self.module_id,
+@@ -281,21 +284,21 @@ class Module:
+ 
+     def list_checkpoints(self) -> list[tuple[int, str | list[str], str]]:
+         """全部检查点 (tick, fired 或 label, kind)，按 tick 升序。
+ 
+         kind ∈ {"tick", "manual"}：tick = snapshots 表每 tick 最小快照
+         （fired 节点列表，历史审阅雏形）；manual = checkpoint() 手动检查点
+         （label）。不依赖 runner——跨进程场景（新 Module 实例）也可查询。
+         """
+         out: list[tuple[int, str | list[str], str]] = []
+         if self.persist:
+-            backend = SqliteBackend(_persist_dir(self.module_id))
++            backend = SqliteBackend(_persist_dir(self.module_id, self._base_dir))
+             try:
+                 for tick in backend.list_snapshots(self.module_id):
+                     snap = backend.load_snapshot(self.module_id, tick)
+                     if snap is None:
+                         continue
+                     out.append((tick, list(snap.get("fired", [])), "tick"))
+                 out.extend(
+                     (tick, label, "manual")
+                     for label, tick in backend.list_checkpoints(self.module_id)
+                 )
+@@ -350,21 +353,21 @@ class Module:
+ 
+     def _archive_module_inputs(self) -> None:
+         """归档本次运行的 spec/tasklist 到 module_inputs 表（警告 1 对比源）。
+ 
+         run()/resume() 共用（_run_with_phases 开头调用）；resume 中位于
+         兼容性校验与 restore 之后——先读旧存档再覆盖，顺序正确。
+         """
+         if not self.persist:
+             return
+         if self._input_store is None:
+-            self._input_store = ModuleInputStore(self.module_id)
++            self._input_store = ModuleInputStore(self.module_id, self._base_dir)
+         assert self._last_tasklist is not None
+         self._input_store.save_module_inputs(
+             self.spec.to_dict(), self._last_tasklist.to_dict()
+         )
+ 
+     def _finalize_phase(self, runner: AsyncRunner) -> None:
+         """按 runner.status 映射终态 phase（run/resume 共用）。"""
+         from tickflow.runner import RunStatus
+         if runner.status == RunStatus.ABORTED:
+             self._write_phase("aborted", error=runner.cancel_reason or "aborted")
+@@ -388,21 +391,21 @@ class Module:
+ 
+         max_ticks 是绝对 tick 上限：从 restore 的 tick 起继续计数（如
+         restore 于 tick 95，则默认 100 只剩 5 个 tick 可跑）。
+         """
+         if not self.persist:
+             raise RuntimeError(
+                 "resume 需要 persist=True（快照依赖 SQLite backend）"
+             )
+ 
+         # 1. 回退目标解析 + 已执行节点（同一连接，避免多次打开 run.sqlite）
+-        backend = SqliteBackend(_persist_dir(self.module_id))
++        backend = SqliteBackend(_persist_dir(self.module_id, self._base_dir))
+         try:
+             snap = self._resolve_target(backend, self.module_id, rollback_to)
+             if snap is None:
+                 ticks = backend.list_snapshots(self.module_id)
+                 manual = [label for label, _ in backend.list_checkpoints(self.module_id)]
+                 raise KeyError(
+                     f"回退目标 {rollback_to!r} 不存在"
+                     f"（可用 tick: {ticks or '无'}；manual: {manual or '无'}）"
+                 )
+             # 已执行节点：firings 表中 tick < 快照 tick 的去重节点（S3 后
+@@ -411,21 +414,21 @@ class Module:
+             # 注：firings 表按 module_id 累积（跨多次 run），前一轮 run 的
+             # 记录也会计入——仅影响提示性警告 1/3 的准确性，不影响硬错误。
+             executed_nodes = {
+                 d["node"] for d in backend.list_firings(self.module_id)
+                 if d.get("node") and int(d.get("tick", 0)) < int(snap.get("tick", 0))
+             }
+         finally:
+             backend.close()
+ 
+         # 2. 旧输入存档（警告 1 对比源；覆盖前读取）
+-        store = ModuleInputStore(self.module_id)
++        store = ModuleInputStore(self.module_id, self._base_dir)
+         try:
+             old_inputs = store.load_module_inputs()
+         finally:
+             store.close()
+ 
+         # 3. 新 spec/tasklist 全量重建（含校验 + 一致性审核）
+         try:
+             runner = await self._build_runner_async()
+         except Exception as e:
+             self._write_phase("aborted", error=str(e))
+diff --git a/module_harness/tests/test_base_dir.py b/module_harness/tests/test_base_dir.py
+new file mode 100644
+index 0000000..da53a2b
+--- /dev/null
++++ b/module_harness/tests/test_base_dir.py
+@@ -0,0 +1,53 @@
++"""Module(base_dir=...)：持久化落盘位置可控（MCP 服务器 --base-dir 依赖）。"""
++
++import json
++from unittest.mock import AsyncMock, MagicMock
++
++import pytest
++
++from llm.client import LLMResponse
++from module_harness.config import HarnessConfig
++from module_harness.graph_builder import TasklistTranslator
++from module_harness.module import Module
++from module_harness.registry import HarnessRegistry
++from module_harness.spec import Spec, TaskDefinition, Tasklist
++
++
++def _make_module(monkeypatch, work_dir, **kw):
++    """任务书直通 + 零 LLM：mock client + review_harness=None。"""
++    mock_llm = MagicMock()
++    mock_llm.complete = AsyncMock(return_value=LLMResponse(content='{"ok": true}'))
++    reg = HarnessRegistry(llm_client=mock_llm)
++    reg.harness("probe", HarnessConfig(prompt_core="x={spec}"))
++    tl = Tasklist(
++        tasks={"A": TaskDefinition(type="harness", harness="probe",
++                                   inputs={"spec": "{spec}"})},
++        flow="[A]",
++    )
++    return Module(
++        spec={"a": 1}, tasklist=tl, llm_client=mock_llm, registry=reg,
++        module_id="mod_base", review_harness=None, **kw,
++    )
++
++
++@pytest.mark.asyncio
++async def test_base_dir_persists_under_base(tmp_path, monkeypatch):
++    work = tmp_path / "work"
++    work.mkdir()
++    (tmp_path / "elsewhere").mkdir()
++    monkeypatch.chdir(tmp_path / "elsewhere")   # cwd 故意指向别处
++    mod = _make_module(monkeypatch, work, base_dir=work)
++    await mod.run(max_ticks=5)
++    run_dir = work / ".specmodule" / "runs" / "mod_base"
++    assert (run_dir / "run.sqlite").exists()
++    status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
++    assert status["phase"] == "done"
++    assert not (tmp_path / "elsewhere" / ".specmodule").exists()
++
++
++@pytest.mark.asyncio
++async def test_default_stays_cwd(tmp_path, monkeypatch):
++    monkeypatch.chdir(tmp_path)
++    mod = _make_module(monkeypatch, tmp_path)
++    await mod.run(max_ticks=5)
++    assert (tmp_path / ".specmodule" / "runs" / "mod_base" / "status.json").exists()
