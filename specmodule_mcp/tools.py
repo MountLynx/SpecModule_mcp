@@ -1,5 +1,5 @@
 """传输无关工具处理器：run / status / peek / review / list_modules /
-checkpoints / checkpoint / resume / snapshot（薄封装，零业务逻辑；cancel 待补）。
+checkpoints / checkpoint / resume / snapshot / cancel（薄封装，零业务逻辑）。
 
 签名只用 JSON 可序列化参数、返回 JSON 可序列化 dict——不依赖 MCP SDK 类型。
 """
@@ -374,7 +374,11 @@ def snapshot_tool(
     tick: int | None = None,
     max_chars: int = 20000,
 ) -> dict[str, Any]:
-    """检视某 tick（缺省最新）的运行时快照摘要。"""
+    """检视某 tick（缺省最新）的运行时快照摘要。
+
+    outputs 逐值截断——超限值替换为截断 JSON 文本（字符串），其余值保持
+    原类型；truncated 标记提示至少一处被截。
+    """
     try:
         s = load_snapshot_summary(run_id, tick=tick, base_dir=cfg.base_dir)
     except KeyError as e:
@@ -395,3 +399,8 @@ def snapshot_tool(
     if truncated:
         out["truncated"] = True
     return out
+
+
+def cancel_tool(manager: RunManager, run_id: str) -> dict[str, Any]:
+    """取消本服务器启动的运行中 run（任务级，Ctrl+C 同语义）。"""
+    return manager.cancel(run_id)

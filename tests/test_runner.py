@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from specmodule_mcp.runner import RunManager
+from specmodule_mcp.runner import _RUNNING, RunManager
 
 
 async def _fast_factory():
@@ -185,3 +185,14 @@ class TestCancel:
         m._active["rc_7"] = (_DeadTask(), closed)
         assert m.cancel("rc_7") == {"error": "not running: rc_7（已结束）"}
         assert m.error("rc_7") is None
+
+    def test_cancel_during_registration_window(self):
+        """注册窗口：submit 后毫秒内 cancel——_states 已 RUNNING、_active 未注册。
+
+        直接预置 _states（不 submit）免竞态：真实运行但注册未完成，
+        须提示稍后重试，与"非本服务器启动"区分。
+        """
+        m = RunManager()
+        m._states["rc_8b"] = _RUNNING
+        assert m.cancel("rc_8b") == {
+            "error": "运行刚提交尚未就绪，请稍后重试: rc_8b"}

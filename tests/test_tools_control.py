@@ -229,6 +229,8 @@ class TestSnapshot:
         await _run_truncated(m, cfg, "ctl_s2")
         res = tools.snapshot_tool(cfg, "ctl_s2", max_chars=5)
         assert res["truncated"] is True
+        # 截断语义锁定：超限值替换为截断 JSON 文本（字符串），非 dict
+        assert isinstance(res["outputs"]["A"], str)
         assert len(res["outputs"]["A"]) <= 5
 
     @pytest.mark.asyncio
@@ -241,3 +243,31 @@ class TestSnapshot:
     def test_run_not_found(self, cfg, modules_path):
         assert tools.snapshot_tool(cfg, "nope") == {
             "error": "run not found: nope"}
+
+
+class TestCancel:
+    @pytest.mark.asyncio
+    async def test_cancel_running_phase_cancelled(self, cfg, modules_path,
+                                                  monkeypatch):
+        class SlowClient:
+            async def complete(self, **kw):
+                await asyncio.sleep(30)
+                raise RuntimeError("unreachable")
+
+        monkeypatch.setattr(tools, "_build_llm_client", lambda mock: SlowClient())
+        m = RunManager()
+        assert tools.run_tool(m, cfg, module="summarizer", mock=True,
+                              run_id="ctl_c1")["accepted"] is True
+        for _ in range(200):
+            if tools.status_tool(m, cfg, "ctl_c1").get("phase") == "running":
+                break
+            await asyncio.sleep(0.05)
+        res = tools.cancel_tool(m, "ctl_c1")
+        assert res["cancelling"] is True
+        st = await _wait_phase(m, cfg, "ctl_c1",
+                               ("cancelled", "done", "aborted"))
+        assert st["phase"] == "cancelled", st
+        m._threads["ctl_c1"].join(timeout=10)
+
+    def test_unknown_run(self, cfg, modules_path):
+        assert "仅支持本服务器" in tools.cancel_tool(RunManager(), "nope")["error"]

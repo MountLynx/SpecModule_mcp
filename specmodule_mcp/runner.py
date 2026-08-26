@@ -114,7 +114,10 @@ class RunManager:
         """
         active = self._active.get(run_id)
         if active is None:
-            if self._states.get(run_id) == _DONE:
+            state = self._states.get(run_id)
+            if state == _RUNNING:
+                return {"error": f"运行刚提交尚未就绪，请稍后重试: {run_id}"}
+            if state == _DONE:
                 return {"error": f"not running: {run_id}（已结束）"}
             return {"error": f"cancel 仅支持本服务器启动的运行: {run_id}"}
         task, loop = active
