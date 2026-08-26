@@ -1,10 +1,31 @@
 """RunManager：后台线程生命周期、单写者、异常捕获。"""
 
 import asyncio
+import time
 
 import pytest
 
 from specmodule_mcp.runner import RunManager
+
+
+async def _fast_factory():
+    await asyncio.sleep(0)
+
+
+async def _slow_factory():
+    await asyncio.sleep(30)
+
+
+def _wait_registered(m, run_id, timeout=2.0):
+    """等工作线程把任务登记进取消注册表。
+
+    真实场景 accepted→cancel 至少隔一次 MCP 往返（>>注册窗口）；测试里
+    submit 后立刻 cancel 会与 _register_active 竞态，先等注册完成。
+    """
+    for _ in range(int(timeout / 0.01)):
+        if run_id in m._active:
+            return
+        time.sleep(0.01)
 
 
 @pytest.mark.asyncio
@@ -69,3 +90,52 @@ async def test_finished_rejects_resubmit():
             break
         await asyncio.sleep(0.01)
     assert m.submit("r1", factory) == {"error": "already completed: r1"}
+
+
+class TestSubmitContinue:
+    def test_unknown_id_accepted(self):
+        m = RunManager()
+        res = m.submit_continue("rc_1", _fast_factory)
+        assert res == {"run_id": "rc_1", "accepted": True}
+        m._threads["rc_1"].join(timeout=5)
+
+    def test_running_rejected(self):
+        m = RunManager()
+        m.submit("rc_2", _slow_factory)
+        assert m.submit_continue("rc_2", _slow_factory) == {
+            "error": "already running: rc_2"}
+        _wait_registered(m, "rc_2")
+        m.cancel("rc_2")
+        m._threads["rc_2"].join(timeout=10)
+
+    def test_done_can_continue(self):
+        m = RunManager()
+        m.submit("rc_3", _fast_factory)
+        m._threads["rc_3"].join(timeout=5)
+        res = m.submit_continue("rc_3", _fast_factory)
+        assert res["accepted"] is True
+        m._threads["rc_3"].join(timeout=5)
+        assert m._states["rc_3"] == "done"
+
+
+class TestCancel:
+    def test_cancel_running_task(self):
+        m = RunManager()
+        m.submit("rc_4", _slow_factory)
+        _wait_registered(m, "rc_4")
+        res = m.cancel("rc_4")
+        assert res["cancelling"] is True
+        assert res["note"]
+        m._threads["rc_4"].join(timeout=10)
+        assert not m._threads["rc_4"].is_alive()
+        assert m.error("rc_4") == "cancelled（用户请求）"
+
+    def test_cancel_unknown(self):
+        m = RunManager()
+        assert m.cancel("nope") == {"error": "cancel 仅支持本服务器启动的运行: nope"}
+
+    def test_cancel_after_done(self):
+        m = RunManager()
+        m.submit("rc_5", _fast_factory)
+        m._threads["rc_5"].join(timeout=5)
+        assert m.cancel("rc_5") == {"error": "not running: rc_5（已结束）"}
