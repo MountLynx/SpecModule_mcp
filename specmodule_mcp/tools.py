@@ -1,4 +1,4 @@
-"""传输无关工具处理器：run / status / peek / review（薄封装，零业务逻辑）。
+"""传输无关工具处理器：run / status / peek / review / list_modules（薄封装，零业务逻辑）。
 
 签名只用 JSON 可序列化参数、返回 JSON 可序列化 dict——不依赖 MCP SDK 类型。
 """
@@ -17,7 +17,7 @@ from module_harness import HarnessRegistry, Module, discover_modules
 from module_harness.events import EventBus
 from module_harness.spec import Tasklist
 from module_harness.status import query_run_status
-from module_harness.store import resolve_module, store_home
+from module_harness.store import list_modules, resolve_module, store_home
 from module_harness.query import (
     build_timeline,
     filter_failed,
@@ -236,3 +236,19 @@ def review_tool(
     if failed_only:
         tl = filter_failed(tl)
     return timeline_to_dict(tl)
+
+
+def list_modules_tool() -> dict[str, Any]:
+    """列出全部可用模块（完整搜索链，同名多来源全量展示；查询展示定位）。"""
+    mods = list_modules()
+    rows = []
+    for name in sorted(mods):
+        for src in mods[name]:
+            rows.append({
+                "name": src.name,
+                "kind": src.kind,
+                "version": src.version,
+                "description": src.description,
+                "path": str(src.path),
+            })
+    return {"modules": rows}
