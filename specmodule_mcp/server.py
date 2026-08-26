@@ -79,7 +79,11 @@ def build_server(cfg: ServerConfig) -> FastMCP:
         tasklist: dict[str, Any] | str | None = None,
         mock: bool = False,
     ) -> dict[str, Any]:
-        """续跑/回退重跑：target 缺省续最新 tick；传 tick 或 manual:<label> 回退。"""
+        """续跑/回退重跑：target 缺省续最新 tick；传 tick 或 manual:<label> 回退。
+
+        spec/tasklist 全缺省时用上次运行存档（不重翻译）；显式传入则覆盖
+        （重走翻译+兼容校验）。
+        """
         return tools.resume_tool(manager, cfg, run_id, module, target,
                                  max_ticks, spec, template, tasklist, mock)
 

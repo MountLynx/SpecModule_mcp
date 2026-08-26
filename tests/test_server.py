@@ -106,6 +106,8 @@ async def test_protocol_control_chain(tmp_path):
                 if cps.get("checkpoints"):
                     break
                 await asyncio.sleep(0.05)
+            else:
+                raise AssertionError(f"tick 快照未落盘: {cps}")
             assert any(c["target"] == "1" for c in cps["checkpoints"])
 
             ck = await _call_text(session, "checkpoint", {
@@ -118,10 +120,17 @@ async def test_protocol_control_chain(tmp_path):
             assert snap["tick"] == 1
             assert "A" in snap["fired"]
 
-            res = await _call_text(session, "resume", {
-                "run_id": "ctl_proto", "module": "summarizer", "mock": True,
-            })
-            assert res["accepted"] is True
+            # resume 小重试（最多 3 次，间隔 0.2s）：run 线程收尾竞态窗口
+            # （phase 已 done 但线程未注销）下 submit_continue 视角仍
+            # RUNNING → "already running"——真实 agent 契约允许的瞬态
+            for _ in range(3):
+                res = await _call_text(session, "resume", {
+                    "run_id": "ctl_proto", "module": "summarizer", "mock": True,
+                })
+                if res.get("error") != "already running: ctl_proto":
+                    break
+                await asyncio.sleep(0.2)
+            assert res.get("accepted") is True, res
             st = {}
             for _ in range(100):
                 st = await _call_text(session, "status",

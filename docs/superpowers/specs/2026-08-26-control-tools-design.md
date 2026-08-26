@@ -151,10 +151,11 @@ U1 权威校验一致；接线本体（loader/registry/Module 构造）零重复
 - AGENTS.md 旧表述"Library must never be modified here"缺统一 API 理由与上游可动
   立场 → 已改写（`6720792`）。
 
-## 变更日志（库仓库，实施时回填提交号）
+## 变更日志（库仓库，已回填）
 
-- U1 `ModuleEntry.build_module` 接线收编 + CLI run/resume entry 路径迁移（feat）。
-- U2/U3/U5 `create_checkpoint` / `load_snapshot_summary` / `run_db_path` + CLI
-  checkpoint/snapshot 迁移（feat）。
-- U4 `Module.resume` 缺省最新 tick（feat）。
-- api.md 补录（docs，独立提交）。
+- U5 `run_db_path` 公开 — `c06cf53`
+- U2 `create_checkpoint` + CLI checkpoint 迁移 — `509b365`（含 `checkpoint.py` 路径副本委托）
+- U3 `load_snapshot_summary` + CLI snapshot 迁移 — `1ab02f7`；DB 读错误容错修复 — `4ff8723`
+- U4 `Module.resume` 缺省最新 — `b2f68f6`；失败写 aborted+error 修复 — `4ec7e50`
+- U1 `ModuleEntry.build_module` + CLI run/resume 迁移 — `455dca9`；审查收尾 — `6c809b7`
+- api.md 补录 — `28cc5ff`；query 小节导语修正 — `cb4fdbc`

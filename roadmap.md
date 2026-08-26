@@ -24,7 +24,8 @@
 - [x] **status** — 查询运行状态（含 stale 提示）
 - [x] **review** — 历史时间线 + 过滤（复用 `build_timeline`）
 - [x] **peek** — 细粒度查询运行中 dict 特定键当前值（新增，见设计文档）
-- [ ] **snapshot / resume / rollback** — 快照/回退/续跑
+- [x] **snapshot / resume / rollback** — 快照/回退/续跑（resume 合一：target 可选）
+- [x] **cancel** — 取消本服务器运行中 run（任务级取消，Ctrl+C 同语义）
 - [x] **module list** — 列出可用 module（查询展示；选择由用户指定）
 
 ## 协议选择

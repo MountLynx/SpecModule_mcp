@@ -1,6 +1,6 @@
 ---
 name: specmodule-mcp
-description: 通过 SpecModule MCP 服务器发起并监控 specmodule 运行（run/status/peek/review/list_modules 五工具）。当 agent 需要执行 LLM 工作流（spec 驱动的 tasklist 流水线）、监控运行进度、细粒度检查运行中变量、审阅历史时间线、或列出可用模块时使用。服务器是 specmodule 库（sibling 仓库 ../SpecModule）的薄层消费通道——零业务逻辑，库接口 1:1 映射为工具。
+description: 通过 SpecModule MCP 服务器发起并监控 specmodule 运行（run/status/peek/review/list_modules + checkpoints/checkpoint/resume/snapshot/cancel 十工具）。当 agent 需要执行 LLM 工作流（spec 驱动的 tasklist 流水线）、监控运行进度、细粒度检查运行中变量、审阅历史时间线、列出可用模块、或回退/续跑/取消运行时使用。服务器是 specmodule 库（sibling 仓库 ../SpecModule）的薄层消费通道——零业务逻辑，库接口 1:1 映射为工具。
 ---
 
 # SpecModule MCP 使用指南
@@ -83,6 +83,39 @@ python -m specmodule_mcp.server --base-dir <运行根> --modules-dir <模块目�
 - 同名多来源全量展示（不静默改名）；无模块 → `{"modules": []}`
 - **定位：查询展示**——模块选择由用户指定掌控，agent 转述列表供人决策，不自主挑选
 
+### checkpoints —— 列出回退点
+
+参数：`run_id`。返回 `{module_id, checkpoints: [{target, tick, kind, fired, label}]}`；
+`target` 即 resume 的目标（`"<tick>"` 或 `"manual:<label>"`，原样复制使用）。运行未落盘或
+DB 不可读 → error。
+
+### checkpoint —— 命名检查点
+
+参数：`run_id, label, tick?`（缺省最新）。给已有 tick 快照加 manual 标签（永久保留，
+覆盖同名）。返回 `{run_id, label, tick, overwritten?}` + 回退 hint。纯数据操作，运行中也可执行。
+
+### resume —— 续跑/回退重跑（合一 rollback）
+
+参数：`run_id, module`（必传——接线需要，磁盘不存模块名）`, target?`（缺省续最新
+tick；tick 号或 `manual:<label>` 回退重跑）`, max_ticks=100`（绝对 tick 上限）`,
+spec?/template?/tasklist?/mock?`。全缺省输入时用上次运行的存档（翻译后的 tasklist，
+确定性续跑不重翻译）；显式传参则覆盖（重走翻译 + 兼容校验）。秒回 accepted，轮询
+status 看进度；无效 target 同步报错带可用清单；ResumeError 细节经 status 的
+`error_detail` 字段呈现。
+
+### snapshot —— 检视 tick 快照
+
+参数：`run_id, tick?`（缺省最新）`, max_chars=20000`。返回
+`{run_id, tick, status, fireable, fired, outputs}`——outputs 为各节点最新值；超限值被
+截断为 JSON 文本字符串（`truncated` 标记提示），其余保持原类型；查某 tick 的时点输出
+用 `review(tick=N)`。
+
+### cancel —— 取消运行
+
+参数：`run_id`。仅支持本服务器启动的运行；当前 await 点中断（LLM 调用最长 ~60s），
+phase → cancelled；`status.error` 立即出现 "cancelled（用户请求）"。刚提交的运行返回
+"尚未就绪"提示——稍后重试即可。
+
 ## 标准工作流
 
 ```text
@@ -90,6 +123,8 @@ python -m specmodule_mcp.server --base-dir <运行根> --modules-dir <模块目�
 2. status(run_id) 轮询（间隔几秒）直到 phase ∈ {done, aborted} 或 stale=true
 3. 运行中：peek(run_id, "state.<node>._llm_raw") 检查关键变量
 4. 结束后：review(run_id) 审阅完整时间线；review(run_id, failed_only=true) 只看失败节点
+5. 截断/中断后：`checkpoints` 查回退点 → `checkpoint` 命名关键点 → `resume`（续最新或
+   `target` 回退重跑）；修改 spec 重试用 resume 显式传 spec+template；失控运行 `cancel`。
 ```
 
 ## 最佳实践与陷阱
@@ -104,7 +139,7 @@ python -m specmodule_mcp.server --base-dir <运行根> --modules-dir <模块目�
 
 ## 与 specmodule 库的关系
 
-- 薄层零逻辑：五个工具 = 库接口 1:1 映射（`query_run_status` / `build_timeline`+过滤 / `Module.run` / `query_value` / `store.list_modules`）
+- 薄层零逻辑：十个工具 = 库接口 1:1 映射（`query_run_status` / `build_timeline`+过滤 / `entry.build_module`→`Module.run`·`resume` / `query_value` / `store.list_modules` / `build_checkpoints`·`create_checkpoint`·`load_snapshot_summary`）
 - 运行落盘 `<base_dir>/.specmodule/runs/<run_id>/{run.sqlite, status.json}`，跨进程可查
 - 库 API 缺口直接改 sibling 仓库（`../SpecModule`），本仓库设计文档维护变更日志
 - 协议：MCP stdio（HTTP 传输架构预留）；工具处理器与传输解耦
