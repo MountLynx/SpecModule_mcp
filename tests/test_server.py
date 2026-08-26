@@ -72,6 +72,70 @@ async def test_protocol_smoke(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_protocol_control_chain(tmp_path):
+    """控制链协议冒烟：截断 run → checkpoints → checkpoint → snapshot → resume。"""
+    env = dict(os.environ)
+    env["SPECMODULE_PATH"] = str(LIB_MODULES)
+    env["SPECMODULE_HOME"] = str(tmp_path / "home")
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "specmodule_mcp.server",
+              "--base-dir", str(tmp_path / "runs"),
+              "--modules-dir", str(LIB_MODULES)],
+        env=env,
+    )
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            listed = await session.list_tools()
+            names = {t.name for t in listed.tools}
+            assert {"run", "status", "peek", "review", "list_modules",
+                    "checkpoints", "checkpoint", "resume", "snapshot",
+                    "cancel"} <= names
+
+            # 截断运行（max_ticks=1）→ tick 1 快照落盘
+            res = await _call_text(session, "run", {
+                "module": "summarizer", "mock": True,
+                "run_id": "ctl_proto", "max_ticks": 1,
+            })
+            assert res["accepted"] is True
+            cps = {}
+            for _ in range(100):
+                cps = await _call_text(session, "checkpoints",
+                                       {"run_id": "ctl_proto"})
+                if cps.get("checkpoints"):
+                    break
+                await asyncio.sleep(0.05)
+            assert any(c["target"] == "1" for c in cps["checkpoints"])
+
+            ck = await _call_text(session, "checkpoint", {
+                "run_id": "ctl_proto", "label": "good",
+            })
+            assert ck["label"] == "manual:good"
+
+            snap = await _call_text(session, "snapshot",
+                                    {"run_id": "ctl_proto"})
+            assert snap["tick"] == 1
+            assert "A" in snap["fired"]
+
+            res = await _call_text(session, "resume", {
+                "run_id": "ctl_proto", "module": "summarizer", "mock": True,
+            })
+            assert res["accepted"] is True
+            st = {}
+            for _ in range(100):
+                st = await _call_text(session, "status",
+                                      {"run_id": "ctl_proto"})
+                if st.get("phase") in ("done", "aborted"):
+                    break
+                await asyncio.sleep(0.05)
+            assert st["phase"] == "done", st
+
+            res = await _call_text(session, "cancel", {"run_id": "mod_nope"})
+            assert "仅支持本服务器" in res["error"]
+
+
+@pytest.mark.asyncio
 async def test_entry_project_import(tmp_path):
     """entry 模块可 import 同项目包（服务器 cwd 在 sys.path 上）。
 

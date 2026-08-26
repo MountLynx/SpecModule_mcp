@@ -262,6 +262,9 @@ class TestCancel:
             if tools.status_tool(m, cfg, "ctl_c1").get("phase") == "running":
                 break
             await asyncio.sleep(0.05)
+        else:
+            raise AssertionError(
+                f"phase 未达 running: {tools.status_tool(m, cfg, 'ctl_c1')}")
         res = tools.cancel_tool(m, "ctl_c1")
         assert res["cancelling"] is True
         st = await _wait_phase(m, cfg, "ctl_c1",

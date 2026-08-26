@@ -14,7 +14,7 @@ from .runner import RunManager
 
 
 def build_server(cfg: ServerConfig) -> FastMCP:
-    """构造 FastMCP 实例并注册五个工具（处理器与传输解耦）。"""
+    """构造 FastMCP 实例并注册十个工具（处理器与传输解耦）。"""
     manager = RunManager()
     mcp = FastMCP("specmodule")
 
@@ -56,6 +56,43 @@ def build_server(cfg: ServerConfig) -> FastMCP:
     def list_modules() -> dict[str, Any]:
         """列出全部可用模块（查询展示；kind 标记 entry/packed/pip）。"""
         return tools.list_modules_tool()
+
+    @mcp.tool()
+    def checkpoints(run_id: str) -> dict[str, Any]:
+        """列出可用回退点（tick 快照 + manual 检查点）——resume 目标清单。"""
+        return tools.checkpoints_tool(cfg, run_id)
+
+    @mcp.tool()
+    def checkpoint(run_id: str, label: str,
+                   tick: int | None = None) -> dict[str, Any]:
+        """给 tick 快照（缺省最新）起命名检查点（manual 永久保留）。"""
+        return tools.checkpoint_tool(cfg, run_id, label, tick)
+
+    @mcp.tool()
+    def resume(
+        run_id: str,
+        module: str,
+        target: str | int | None = None,
+        max_ticks: int = 100,
+        spec: dict[str, Any] | str | None = None,
+        template: str | None = None,
+        tasklist: dict[str, Any] | str | None = None,
+        mock: bool = False,
+    ) -> dict[str, Any]:
+        """续跑/回退重跑：target 缺省续最新 tick；传 tick 或 manual:<label> 回退。"""
+        return tools.resume_tool(manager, cfg, run_id, module, target,
+                                 max_ticks, spec, template, tasklist, mock)
+
+    @mcp.tool()
+    def snapshot(run_id: str, tick: int | None = None,
+                 max_chars: int = 20000) -> dict[str, Any]:
+        """检视某 tick（缺省最新）的运行时快照摘要（fireable/fired/各节点最新输出）。"""
+        return tools.snapshot_tool(cfg, run_id, tick, max_chars)
+
+    @mcp.tool()
+    def cancel(run_id: str) -> dict[str, Any]:
+        """取消本服务器启动的运行中 run（当前 tick 的 await 点中断）。"""
+        return tools.cancel_tool(manager, run_id)
 
     return mcp
 
