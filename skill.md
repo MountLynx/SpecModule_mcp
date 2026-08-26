@@ -136,6 +136,7 @@ phase → cancelled；`status.error` 立即出现 "cancelled（用户请求）"�
 - **后台异常**：校验期后的运行失败（如 harness 未注册）通过 status.error 呈现，phase 可能停在 running/aborted——以 error 字段为准
 - **模块未找到**：检查 modules-dir / SPECMODULE_PATH 指向、entry 文件是否声明 `entry` 变量、packed 形态（不支持）
 - **服务器重启**：run 中断，status.json 停在 running → `stale: true`；历史运行仍可 status/review/peek（磁盘持久化）
+- **早期取消边界**：cancel 落在 translating/reviewing/building 阶段时 phase 停在中间态（不转 cancelled）——以 `status.error` 的 "cancelled（用户请求）" 注记为准（`stale` 只盯 running，不覆盖此盲区）
 
 ## 与 specmodule 库的关系
 
