@@ -1,5 +1,5 @@
 """传输无关工具处理器：run / status / peek / review / list_modules /
-checkpoints / checkpoint / resume（薄封装，零业务逻辑；snapshot/cancel 待补）。
+checkpoints / checkpoint / resume / snapshot（薄封装，零业务逻辑；cancel 待补）。
 
 签名只用 JSON 可序列化参数、返回 JSON 可序列化 dict——不依赖 MCP SDK 类型。
 """
@@ -27,6 +27,7 @@ from module_harness.query import (
     filter_failed,
     filter_node,
     filter_tick,
+    load_snapshot_summary,
     query_value,
     run_db_path,
     timeline_to_dict,
@@ -265,7 +266,7 @@ def checkpoints_tool(cfg: ServerConfig, run_id: str) -> dict[str, Any]:
     """列出可用回退点（tick 快照 + manual 检查点）——resume 目标清单。"""
     cl = build_checkpoints(run_id, base_dir=cfg.base_dir)
     if cl is None:
-        return {"error": f"no checkpoints: {run_id}（运行未落盘——先 run）"}
+        return {"error": f"no checkpoints: {run_id}（运行未落盘或 DB 不可读——先 run）"}
     return checkpoints_to_dict(cl)
 
 
@@ -365,3 +366,32 @@ async def _execute_resume(
         await mod.resume(rollback_to=target, max_ticks=max_ticks)
     finally:
         mod.close()
+
+
+def snapshot_tool(
+    cfg: ServerConfig,
+    run_id: str,
+    tick: int | None = None,
+    max_chars: int = 20000,
+) -> dict[str, Any]:
+    """检视某 tick（缺省最新）的运行时快照摘要。"""
+    try:
+        s = load_snapshot_summary(run_id, tick=tick, base_dir=cfg.base_dir)
+    except KeyError as e:
+        # args[0] 取原始消息：KeyError 的 str() 会加 repr 引号，不利 agent 阅读。
+        return {"error": f"KeyError: {e.args[0]}"}
+    if s is None:
+        return {"error": f"run not found: {run_id}"}
+    truncated = False
+    if max_chars is not None:
+        for key, value in list(s["outputs"].items()):
+            if value is None:
+                continue
+            text = json.dumps(value, ensure_ascii=False, default=str)
+            if len(text) > max_chars:
+                s["outputs"][key] = text[:max_chars]
+                truncated = True
+    out: dict[str, Any] = {"run_id": run_id, **s}
+    if truncated:
+        out["truncated"] = True
+    return out

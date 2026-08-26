@@ -74,7 +74,7 @@ class TestCheckpoints:
 
     def test_run_not_found(self, cfg, modules_path):
         assert tools.checkpoints_tool(cfg, "mod_nope") == {
-            "error": "no checkpoints: mod_nope（运行未落盘——先 run）"}
+            "error": "no checkpoints: mod_nope（运行未落盘或 DB 不可读——先 run）"}
 
 
 class TestCheckpoint:
@@ -210,3 +210,34 @@ class TestResume:
         assert tools.resume_tool(m, cfg, run_id="ctl_r5", module="summarizer",
                                  mock=True) == {
             "error": "无输入存档——请显式传 spec（可选 template/tasklist）"}
+
+
+class TestSnapshot:
+    @pytest.mark.asyncio
+    async def test_summary_latest(self, cfg, modules_path):
+        m = RunManager()
+        await _run_truncated(m, cfg, "ctl_s1")
+        res = tools.snapshot_tool(cfg, "ctl_s1")
+        assert res["run_id"] == "ctl_s1"
+        assert res["tick"] == 1
+        assert "A" in res["fired"]
+        assert res["outputs"]["A"]["summary"] == "mock"
+
+    @pytest.mark.asyncio
+    async def test_truncation_marks_outputs(self, cfg, modules_path):
+        m = RunManager()
+        await _run_truncated(m, cfg, "ctl_s2")
+        res = tools.snapshot_tool(cfg, "ctl_s2", max_chars=5)
+        assert res["truncated"] is True
+        assert len(res["outputs"]["A"]) <= 5
+
+    @pytest.mark.asyncio
+    async def test_missing_tick_error(self, cfg, modules_path):
+        m = RunManager()
+        await _run_truncated(m, cfg, "ctl_s3")
+        assert tools.snapshot_tool(cfg, "ctl_s3", tick=9)["error"].startswith(
+            "KeyError: 快照 tick 9 不存在")
+
+    def test_run_not_found(self, cfg, modules_path):
+        assert tools.snapshot_tool(cfg, "nope") == {
+            "error": "run not found: nope"}
