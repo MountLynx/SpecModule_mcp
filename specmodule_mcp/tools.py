@@ -18,7 +18,10 @@ from module_harness.spec import Tasklist
 from module_harness.status import query_run_status
 from module_harness.store import list_modules, resolve_module, store_home
 from module_harness.query import (
+    build_checkpoints,
     build_timeline,
+    checkpoints_to_dict,
+    create_checkpoint,
     filter_failed,
     filter_node,
     filter_tick,
@@ -248,3 +251,26 @@ def list_modules_tool() -> dict[str, Any]:
                 "path": str(src.path),
             })
     return {"modules": rows}
+
+
+def checkpoints_tool(cfg: ServerConfig, run_id: str) -> dict[str, Any]:
+    """列出可用回退点（tick 快照 + manual 检查点）——resume 目标清单。"""
+    cl = build_checkpoints(run_id, base_dir=cfg.base_dir)
+    if cl is None:
+        return {"error": f"no checkpoints: {run_id}（运行未落盘——先 run）"}
+    return checkpoints_to_dict(cl)
+
+
+def checkpoint_tool(
+    cfg: ServerConfig, run_id: str, label: str, tick: int | None = None
+) -> dict[str, Any]:
+    """给 tick 快照（缺省最新）起命名检查点（manual 永久保留，覆盖同名）。"""
+    try:
+        res = create_checkpoint(run_id, label, tick=tick, base_dir=cfg.base_dir)
+    except KeyError as e:
+        # args[0] 取原始消息：KeyError 的 str() 会加 repr 引号，不利 agent 阅读。
+        return {"error": f"KeyError: {e.args[0]}"}
+    out = {"run_id": run_id, **res}
+    out["hint"] = (f"resume(run_id='{run_id}', module=<模块名>, "
+                   f"target='{res['label']}') 可回退到该点")
+    return out
