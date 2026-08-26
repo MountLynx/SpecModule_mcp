@@ -91,3 +91,8 @@ $SPECMODULE_PATH → ~/.specmodule/modules → pip entry points）。`--modules-
 - 搜索/过滤参数
 - packed/pip 模块的 run 支持（独立里程碑）
 - API 文档一次性全量覆盖库面（只写已消费面，增量生长）
+
+## 变更日志（库仓库）
+
+- 2026-08-26 `../SpecModule` `beaea7e`：新建 `docs/references/api.md`（编程 API 参考首建，
+  首批 = MCP 消费面）+ `docs/README.md` 索引同步。纯文档，无代码变更。
