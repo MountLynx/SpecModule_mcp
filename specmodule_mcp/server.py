@@ -14,7 +14,7 @@ from .runner import RunManager
 
 
 def build_server(cfg: ServerConfig) -> FastMCP:
-    """构造 FastMCP 实例并注册四个工具（处理器与传输解耦）。"""
+    """构造 FastMCP 实例并注册五个工具（处理器与传输解耦）。"""
     manager = RunManager()
     mcp = FastMCP("specmodule")
 
@@ -51,6 +51,11 @@ def build_server(cfg: ServerConfig) -> FastMCP:
     ) -> dict[str, Any]:
         """历史时间线（可选 tick/node/failed_only 过滤）。"""
         return tools.review_tool(cfg, run_id, tick, node, failed_only)
+
+    @mcp.tool()
+    def list_modules() -> dict[str, Any]:
+        """列出全部可用模块（查询展示；kind 标记 entry/packed/pip）。"""
+        return tools.list_modules_tool()
 
     return mcp
 

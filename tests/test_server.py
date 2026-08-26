@@ -41,7 +41,12 @@ async def test_protocol_smoke(tmp_path):
             await session.initialize()
             listed = await session.list_tools()
             names = {t.name for t in listed.tools}
-            assert {"run", "status", "peek", "review"} <= names
+            assert {"run", "status", "peek", "review", "list_modules"} <= names
+
+            # 模块列表：查询展示（搜索链含 --modules-dir，与 run 解析一致）
+            lm = await _call_text(session, "list_modules", {})
+            assert any(m["name"] == "summarizer" and m["kind"] == "entry"
+                       for m in lm["modules"])
 
             # 不存在的 run → 结构化 error（协议级 isError=False，业务 error 在 dict）
             res = await _call_text(session, "status", {"run_id": "mod_nope"})
