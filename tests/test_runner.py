@@ -1,4 +1,4 @@
-"""RunManager：后台任务生命周期、单写者、异常捕获。"""
+"""RunManager：后台线程生命周期、单写者、异常捕获。"""
 
 import asyncio
 
@@ -17,24 +17,28 @@ async def test_submit_returns_run_id_and_executes():
 
     res = m.submit("r1", factory)
     assert res == {"run_id": "r1", "accepted": True}
-    await asyncio.sleep(0.02)
+    for _ in range(100):
+        if called:
+            break
+        await asyncio.sleep(0.01)
     assert called == [1]
+    for _ in range(100):
+        if m._states.get("r1") == "done":
+            break
+        await asyncio.sleep(0.01)
+    assert m._states["r1"] == "done"
 
 
 @pytest.mark.asyncio
 async def test_duplicate_running_rejected():
     m = RunManager()
-    started = asyncio.Event()
 
     async def factory():
-        started.set()
-        await asyncio.Event().wait()   # 挂住直到被取消
+        await asyncio.sleep(5)
 
-    m.submit("r1", factory)
-    await started.wait()
+    assert m.submit("r1", factory)["accepted"] is True
+    # 提交后状态同步置 running → 同 tick 二次提交被拒
     assert m.submit("r1", factory) == {"error": "already running: r1"}
-    for t in m._tasks.values():
-        t.cancel()
 
 
 @pytest.mark.asyncio
@@ -45,7 +49,10 @@ async def test_error_captured():
         raise ValueError("boom")
 
     m.submit("r1", factory)
-    await asyncio.sleep(0.02)
+    for _ in range(100):
+        if m.error("r1"):
+            break
+        await asyncio.sleep(0.01)
     assert m.error("r1") == "ValueError: boom"
 
 
@@ -57,5 +64,8 @@ async def test_finished_rejects_resubmit():
         pass
 
     m.submit("r1", factory)
-    await asyncio.sleep(0.02)
+    for _ in range(100):
+        if m._states.get("r1") == "done":
+            break
+        await asyncio.sleep(0.01)
     assert m.submit("r1", factory) == {"error": "already completed: r1"}

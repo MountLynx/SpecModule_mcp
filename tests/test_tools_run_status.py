@@ -77,9 +77,15 @@ async def test_duplicate_submit_rejected(cfg, modules_path):
     m = RunManager()
     assert tools.run_tool(m, cfg, module="summarizer", mock=True,
                           run_id="dup_1")["accepted"] is True
-    # 同一事件循环 tick 内二次提交：首个 task 尚未执行完 → 拒绝
+    # 等首次运行完成后二次提交被拒（run_id 一次性语义，端到端）。
+    # 运行中的拒绝由 test_runner 的 5s 工厂确定性覆盖（快跑会先完成）。
+    for _ in range(100):
+        st = tools.status_tool(m, cfg, "dup_1")
+        if st.get("phase") in ("done", "aborted"):
+            break
+        await asyncio.sleep(0.05)
     res = tools.run_tool(m, cfg, module="summarizer", mock=True, run_id="dup_1")
-    assert res == {"error": "already running: dup_1"}
+    assert res == {"error": "already completed: dup_1"}
 
 
 def test_status_not_found(cfg, modules_path):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from typing import Any
 
@@ -20,9 +21,9 @@ def build_server(cfg: ServerConfig) -> FastMCP:
     @mcp.tool()
     def run(
         module: str,
-        spec: str | None = None,
+        spec: dict[str, Any] | str | None = None,
         template: str | None = None,
-        tasklist: str | None = None,
+        tasklist: dict[str, Any] | str | None = None,
         max_ticks: int = 100,
         run_id: str | None = None,
         mock: bool = False,
@@ -55,6 +56,10 @@ def build_server(cfg: ServerConfig) -> FastMCP:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # 与库 CLI 开发形态（python -m ...）对齐：cwd 入 sys.path，
+    # 使 entry 模块可 import 同项目包（如 example/modules 下的入口）。
+    # console script 的 sys.path 不含 cwd，缺失时 entry 加载会 ModuleNotFoundError。
+    sys.path.insert(0, os.getcwd())
     cfg = ServerConfig.from_args(argv)
     mcp = build_server(cfg)
     mcp.run(transport="stdio")

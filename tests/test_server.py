@@ -64,3 +64,49 @@ async def test_protocol_smoke(tmp_path):
             assert pk["value"] == "mock"
             rv = await _call_text(session, "review", {"run_id": "proto_1"})
             assert {e["node"] for e in rv["entries"]} == {"A", "B"}
+
+
+@pytest.mark.asyncio
+async def test_entry_project_import(tmp_path):
+    """entry 模块可 import 同项目包（服务器 cwd 在 sys.path 上）。
+
+    回归：console script 的 sys.path 不含 cwd，缺失时 discover_modules
+    加载入口文件会 ModuleNotFoundError 并跳过（表现为"入口解析失败"）。
+    """
+    proj = tmp_path / "proj"
+    mods = proj / "mods"
+    pkg = proj / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "defs.py").write_text("VALUE = 42\n", encoding="utf-8")
+    mods.mkdir()
+    (mods / "pkgmod.py").write_text(
+        "from pkg.defs import VALUE\n"
+        "from module_harness import ModuleEntry\n"
+        "entry = ModuleEntry(name='pkgmod', description='pkg import test',"
+        " templates={})\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["SPECMODULE_PATH"] = str(mods)
+    env["SPECMODULE_HOME"] = str(tmp_path / "home")
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "specmodule_mcp.server",
+              "--base-dir", str(tmp_path / "runs"),
+              "--modules-dir", str(mods)],
+        env=env,
+        cwd=str(proj),   # 项目根：pkg 包所在（模拟从项目根启动服务器）
+    )
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            # entry 成功加载（templates 为空 + 有 spec → 走到"缺少 template"
+            # 校验）；spec 传原生 dict（FastMCP pre_parse_json 兼容路径）；
+            # 若 cwd 未入 sys.path 则报"入口解析失败"
+            res = await _call_text(session, "run", {
+                "module": "pkgmod", "spec": {"x": 1}, "mock": True,
+            })
+            assert res["error"] == (
+                "ValueError: 缺少 template 或 tasklist——请至少传一个"
+            )

@@ -59,9 +59,18 @@ def _resolve_entry(module: str) -> Any:
     return entry
 
 
-def _parse_json_arg(raw: str | None, label: str) -> dict[str, Any] | None:
+def _parse_json_arg(
+    raw: dict[str, Any] | str | None, label: str
+) -> dict[str, Any] | None:
+    """归一化 spec/tasklist 参数：dict（MCP 原生对象）或 JSON 文本。
+
+    FastMCP pre_parse_json 会把合法 JSON 字符串参数解析为原生类型，因此
+    两种形态都可能到达；非 JSON 文本仍按字符串处理并报错。
+    """
     if raw is None:
         return None
+    if isinstance(raw, dict):
+        return raw
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
@@ -75,9 +84,9 @@ def run_tool(
     manager: RunManager,
     cfg: ServerConfig,
     module: str,
-    spec: str | None = None,
+    spec: dict[str, Any] | str | None = None,
     template: str | None = None,
-    tasklist: str | None = None,
+    tasklist: dict[str, Any] | str | None = None,
     max_ticks: int = 100,
     run_id: str | None = None,
     mock: bool = False,
