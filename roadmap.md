@@ -25,7 +25,7 @@
 - [x] **review** — 历史时间线 + 过滤（复用 `build_timeline`）
 - [x] **peek** — 细粒度查询运行中 dict 特定键当前值（新增，见设计文档）
 - [ ] **snapshot / resume / rollback** — 快照/回退/续跑
-- [ ] **module list** — 列出可用 module 供 agent 选择
+- [x] **module list** — 列出可用 module（查询展示；选择由用户指定）
 
 ## 协议选择
 

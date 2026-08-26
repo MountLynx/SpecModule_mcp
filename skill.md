@@ -1,6 +1,6 @@
 ---
 name: specmodule-mcp
-description: 通过 SpecModule MCP 服务器发起并监控 specmodule 运行（run/status/peek/review 四工具）。当 agent 需要执行 LLM 工作流（spec 驱动的 tasklist 流水线）、监控运行进度、细粒度检查运行中变量、或审阅历史时间线时使用。服务器是 specmodule 库（sibling 仓库 ../SpecModule）的薄层消费通道——零业务逻辑，库接口 1:1 映射为工具。
+description: 通过 SpecModule MCP 服务器发起并监控 specmodule 运行（run/status/peek/review/list_modules 五工具）。当 agent 需要执行 LLM 工作流（spec 驱动的 tasklist 流水线）、监控运行进度、细粒度检查运行中变量、审阅历史时间线、或列出可用模块时使用。服务器是 specmodule 库（sibling 仓库 ../SpecModule）的薄层消费通道——零业务逻辑，库接口 1:1 映射为工具。
 ---
 
 # SpecModule MCP 使用指南
@@ -72,6 +72,17 @@ python -m specmodule_mcp.server --base-dir <运行根> --modules-dir <模块目�
 
 返回：`{module_id, latest_tick, entries: [{tick, node, status, output, error}]}`，entry status 为 `ok | failed | aborted`。无数据 → `{"error": "no timeline: <run_id>"}`。
 
+### list_modules —— 列出可用模块（查询展示）
+
+参数：无。
+
+返回：`{modules: [{name, kind, version, description, path}]}`（镜像 CLI `list --json`）。
+
+- 完整搜索链（modules-dir → cwd/modules → $SPECMODULE_PATH → store/modules → pip）；与 run 的模块解析同一链——**列表可见即可解析**
+- `kind`：`entry`（可 run）| `packed` / `pip`（现阶段 run 报明确错误）
+- 同名多来源全量展示（不静默改名）；无模块 → `{"modules": []}`
+- **定位：查询展示**——模块选择由用户指定掌控，agent 转述列表供人决策，不自主挑选
+
 ## 标准工作流
 
 ```text
@@ -93,7 +104,7 @@ python -m specmodule_mcp.server --base-dir <运行根> --modules-dir <模块目�
 
 ## 与 specmodule 库的关系
 
-- 薄层零逻辑：四个工具 = 库接口 1:1 映射（`query_run_status` / `build_timeline`+过滤 / `Module.run` / `query_value`）
+- 薄层零逻辑：五个工具 = 库接口 1:1 映射（`query_run_status` / `build_timeline`+过滤 / `Module.run` / `query_value` / `store.list_modules`）
 - 运行落盘 `<base_dir>/.specmodule/runs/<run_id>/{run.sqlite, status.json}`，跨进程可查
 - 库 API 缺口直接改 sibling 仓库（`../SpecModule`），本仓库设计文档维护变更日志
 - 协议：MCP stdio（HTTP 传输架构预留）；工具处理器与传输解耦
