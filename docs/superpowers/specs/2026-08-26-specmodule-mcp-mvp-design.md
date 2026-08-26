@@ -69,9 +69,9 @@ status/review/peek ← 库 query.py / status.py 读回（跨进程文件持久�
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `module` | str | 是 | 经库 `store.resolve_module` 解析（搜索链：cwd/modules → $SPECMODULE_PATH → ~/.specmodule/modules → pip 入口点） |
-| `spec` | str | 否 | 内联 JSON 文本；优先级：inline spec > entry.default_spec |
+| `spec` | str / dict | 否 | spec 对象：MCP 原生 dict 或 JSON 文本均可（FastMCP pre_parse_json 会把合法 JSON 字符串解析为原生类型，处理器双形态归一化）；优先级：显式 spec > entry.default_spec |
 | `template` | str | 否 | 多模板模块选择（如 ppt_writer 的 ppt_render / template_review）；缺省 entry.default_template |
-| `tasklist` | str | 否 | 内联 tasklist JSON，与 template 互斥；覆盖入口模块的固定 tasklist（与 CLI 一致——registry 仍来自模块解析，harness 需由模块 build_registry 注册）。语义校验失败（harness 未注册等）异步暴露，经 status.error 呈现 |
+| `tasklist` | str / dict | 否 | 内联 tasklist JSON（dict 或文本），与 template 互斥；覆盖入口模块的固定 tasklist（与 CLI 一致——registry 仍来自模块解析，harness 需由模块 build_registry 注册）。语义校验失败（harness 未注册等）异步暴露，经 status.error 呈现 |
 | `max_ticks` | int | 否 | 默认 100（库侧唯一运行上限） |
 | `run_id` | str | 否 | 缺省 `mod_<8hex>` |
 | `mock` | bool | 否 | 默认 false；true 时注入假 llm_client（key-free 冒烟） |
@@ -133,15 +133,18 @@ MCP 工具参数：`run_id`（必填）、`path`（必填）、`max_chars`（可
 
 ## 后台执行生命周期（RunManager）
 
-1. **提交**：同步校验 → 生成 run_id（agent 提供或 `mod_<8hex>`）→ `asyncio.create_task(_execute)` → 注册 `{run_id → task}` → 返回 run_id。
-2. **_execute**：构造 llm_client（`LLMConfig.from_env(store_root=store.store_home())`；mock 时注入假 client）→ 解析/加载 module（或 tasklist 通道直接构造 Module）→ `await run(max_ticks)` → 丢弃返回值。
-3. **异常**：task 内 try/except 捕获，错误进注册表；库侧 status.json 已写 aborted（校验类失败不建 task，直接同步报错）。
-4. **单写者**：同 run_id 正在运行 → `{"error": "already running: <run_id>"}`；已完成运行的同 run_id 重跑 → 拒绝，要求新 run_id（库按 run_id 建目录）。
-5. **进程退出**：asyncio 取消后台 task，run 中断，status.json 停在 running——由 status 的 `stale` 字段兜底提示。
+1. **提交**：同步校验 → 生成 run_id（agent 提供或 `mod_<8hex>`）→ 启动 daemon 工作线程（独立事件循环执行 `_execute`，库 CLI 同款 `asyncio.run` 语义）→ 返回 run_id。
+2. **_execute**：构造 llm_client（`LLMConfig.from_env(store_root=store_home())`；mock 时注入假 client）→ 解析/加载 module（或 tasklist 覆盖）→ `await run(max_ticks)` → 丢弃返回值。
+3. **异常**：线程内 try/except 捕获，错误进注册表；库侧 status.json 已写 aborted（校验类失败不建线程，直接同步报错）。
+4. **单写者 + 一次性**：run_id 状态机 running → done；运行中 → `{"error": "already running"}`；已用过 → `{"error": "already completed"}`（服务器生命周期内不可重跑，防止时间线混轮）。
+5. **进程退出**：daemon 线程随进程终止，run 中断，status.json 停在 running——由 status 的 `stale` 字段兜底提示。
+
+> **线程隔离原因**（Windows + mcp SDK 1.29 实测定标）：事件循环内同步 subprocess（command 节点渲染等）会饿死 stdio writer，工具响应永久丢失；线程内子循环执行后服务器循环永不被阻塞。
 
 ## 配置
 
 - `--base-dir`：运行根目录（默认服务器进程 cwd）；所有库查询显式传此值。环境变量 `SPECMODULE_BASE_DIR` 兜底。
+- **从项目根启动**：服务器 `main()` 把 cwd 放入 `sys.path`（console script 的 sys.path 不含 cwd）——entry 模块可 import 同项目包（如 `example/modules` 下的入口依赖 `example` 包）。
 - `--modules-dir`：追加 module 搜索路径（对应 $SPECMODULE_PATH 语义）；M2 验收时指向 sibling `example/modules`（ppt_writer 所在）。
 - `--stale-after-seconds`：status 的 stale 判定阈值，默认 600。
 - LLM 配置：`LLMConfig.from_env(store_root=store.store_home())`，与库 CLI 同款；mock=true 注入假 client。
