@@ -112,10 +112,15 @@ cd "C:/Users/xingy/Desktop/开发/SpecModule" && git add module_harness/query.py
 ### Task 2: U2 — `query.create_checkpoint` + CLI checkpoint 迁移
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/query.py`（新增函数）
+- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/query.py`（新增函数；`run_db_path` docstring 补 base_dir 缺省语义一行）
 - Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/__init__.py`（导出）
 - Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/cli.py`（`_cmd_checkpoint`，718-763 行附近）
+- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/checkpoint.py`（本地私有 `_run_db_path` 委托公开 API——Task 1 审查建议，统一 API 原则）
 - Test: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/tests/test_query.py`
+
+**附带小项（Task 1 审查折入）：**
+1. `query.py` 的 `run_db_path` docstring 追加一行：`base_dir 缺省 = Path.cwd()（服务器进程 cwd ≠ agent cwd，消费方宜显式传）。`
+2. `checkpoint.py` 的本地 `_run_db_path` 改为委托：`from .query import run_db_path as _run_db_path`（或删除本地定义并在调用处直接用 `run_db_path`——取 diff 最小形态；无循环导入：query.py 不 import checkpoint）。该文件随之进入本任务提交。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -258,7 +263,7 @@ Expected: 全 PASS（既有 CLI checkpoint 用例不回归；如有断言旧文�
 - [ ] **Step 6: 提交（库仓库）**
 
 ```bash
-git add module_harness/query.py module_harness/__init__.py module_harness/cli.py module_harness/tests/test_query.py && git commit -m "feat: query.create_checkpoint 跨进程命名检查点——CLI checkpoint 迁移消费（U2）"
+git add module_harness/query.py module_harness/__init__.py module_harness/cli.py module_harness/checkpoint.py module_harness/tests/test_query.py && git commit -m "feat: query.create_checkpoint 跨进程命名检查点——CLI checkpoint 迁移消费（U2）"
 ```
 
 ---
@@ -838,7 +843,7 @@ git add module_harness/entry.py module_harness/cli.py module_harness/tests/test_
 | `build_checkpoints` | `(module_id: str, base_dir: Path \| None = None) -> CheckpointList \| None` | 列出全部回退点（tick 快照 + manual 检查点）；`checkpoints_to_dict` 出 `{module_id, checkpoints: [{target, tick, kind, fired, label}]}`，`target` 即 resume 目标 |
 | `create_checkpoint` | `(module_id: str, label: str, *, tick: int \| None = None, base_dir: Path \| None = None) -> dict` | 给 tick 快照（缺省最新）命名——复制进 checkpoints 表，覆盖同名；返回 `{label, tick, overwritten}`；无运行/无快照/tick 不存在 → `KeyError` 带可用清单 |
 | `load_snapshot_summary` | `(module_id: str, *, tick: int \| None = None, base_dir: Path \| None = None) -> dict \| None` | tick 快照摘要 `{tick, status, fireable, fired, outputs}`（outputs=各节点最新值，时点输出用 review(tick=N)）；db 缺失 → `None`；无快照/tick 不存在 → `KeyError` |
-| `run_db_path` | `(module_id: str, base_dir: Path \| None = None) -> Path` | run.sqlite 路径规则单一来源（`<base>/.specmodule/runs/<id>/run.sqlite`） |
+| `run_db_path` | `(module_id: str, base_dir: Path \| None = None) -> Path` | run.sqlite 路径规则单一来源（`<base>/.specmodule/runs/<id>/run.sqlite`）；`base_dir` 缺省 = cwd（服务器进程 cwd ≠ agent cwd，消费方宜显式传） |
 
 `## module_harness.entry —— 入口声明` 的符号表追加一行：
 
