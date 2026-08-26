@@ -14,6 +14,7 @@ from llm.client import create_llm_client
 from llm.config import LLMConfig
 from llm.mock import MockLLMClient
 from module_harness import discover_modules
+from module_harness.checkpoint import ModuleInputStore, tasklist_from_dict
 from module_harness.spec import Tasklist
 from module_harness.status import query_run_status
 from module_harness.store import list_modules, resolve_module, store_home
@@ -26,6 +27,7 @@ from module_harness.query import (
     filter_node,
     filter_tick,
     query_value,
+    run_db_path,
     timeline_to_dict,
 )
 
@@ -90,8 +92,9 @@ def _resolve_inputs(
     """run/resume 共用输入解析（传输级 fast-fail）：spec 归一/缺省 +
     template·tasklist 二选一。返回 (spec_data, template_name, tasklist_obj)。
 
-    权威校验在 entry.build_module（统一 API 原则）；此处同步报错避免
-    agent 盲轮询后台异常，错误文案与 build_module 一致。
+    传输级 fast-fail：互斥与缺 spec 为本层独有防护（上游无同步等价物），
+    模板注册检查镜像 build_module（文案一致）。同步报错避免 agent 盲轮询
+    后台异常（统一 API 原则——接线与权威校验在 entry.build_module）。
     """
     if template is not None and tasklist is not None:
         raise ValueError("template 与 tasklist 互斥——只能二选一")
@@ -274,3 +277,84 @@ def checkpoint_tool(
     out["hint"] = (f"resume(run_id='{run_id}', module=<模块名>, "
                    f"target='{res['label']}') 可回退到该点")
     return out
+
+
+def resume_tool(
+    manager: RunManager,
+    cfg: ServerConfig,
+    run_id: str,
+    module: str,
+    target: str | int | None = None,
+    max_ticks: int = 100,
+    spec: dict[str, Any] | str | None = None,
+    template: str | None = None,
+    tasklist: dict[str, Any] | str | None = None,
+    mock: bool = False,
+) -> dict[str, Any]:
+    """续跑/回退重跑：秒回 run_id，后台执行。
+
+    target 缺省续最新 tick；传 tick 号或 manual:<label> 回退重跑（无效目标
+    同步报错带可用清单）。spec/template/tasklist 全缺省时用 module_inputs
+    存档（确定性续跑，不重翻译、免重审）；显式传入则覆盖（重走翻译 +
+    兼容校验）。module 必传——接线需要 registry，磁盘不存模块名。
+    """
+    if not run_db_path(run_id, base_dir=cfg.base_dir).exists():
+        return {"error": f"run not found: {run_id}（先 run）"}
+    cl = build_checkpoints(run_id, base_dir=cfg.base_dir)
+    targets = [e.target for e in cl.entries] if cl is not None else []
+    if not targets:
+        return {"error": f"无可恢复快照: {run_id}（运行未产生任何 tick 快照）"}
+    if target is not None:
+        target = str(target)
+        if target not in targets:
+            return {"error": f"KeyError: 回退目标 {target!r} 不存在",
+                    "available": targets}
+    review = True   # 显式 tasklist 照常审；模板路径 Module 本就不审
+    try:
+        entry = _resolve_entry(module)
+        if spec is None and template is None and tasklist is None:
+            store = ModuleInputStore(run_id, base_dir=cfg.base_dir)
+            try:
+                inputs = store.load_module_inputs()
+            finally:
+                store.close()
+            if inputs is None:
+                return {"error": "无输入存档——请显式传 spec（可选 template/tasklist）"}
+            spec_data = inputs["spec"]
+            tasklist_obj = tasklist_from_dict(inputs["tasklist"])
+            template_name = None
+            review = False   # 存档续跑：翻译产物已验证过，跳过重审
+        else:
+            spec_data, template_name, tasklist_obj = _resolve_inputs(
+                entry, spec, template, tasklist)
+        llm_client = _build_llm_client(mock)
+    except ValueError as e:
+        return {"error": f"ValueError: {e}"}
+    return manager.submit_continue(run_id, lambda: _execute_resume(
+        cfg, entry, spec_data, template_name, tasklist_obj, target,
+        max_ticks, llm_client, run_id, review,
+    ))
+
+
+async def _execute_resume(
+    cfg: ServerConfig,
+    entry: Any,
+    spec_data: dict[str, Any],
+    template_name: str | None,
+    tasklist_obj: Tasklist | None,
+    target: str | None,
+    max_ticks: int,
+    llm_client: Any,
+    rid: str,
+    review: bool,
+) -> None:
+    """后台续跑：统一接线 build_module → Module.resume（rollback_to 直传）。"""
+    mod = entry.build_module(
+        spec_data, template_name=template_name, tasklist=tasklist_obj,
+        llm_client=llm_client, module_id=rid, base_dir=cfg.base_dir,
+        review=review,
+    )
+    try:
+        await mod.resume(rollback_to=target, max_ticks=max_ticks)
+    finally:
+        mod.close()
