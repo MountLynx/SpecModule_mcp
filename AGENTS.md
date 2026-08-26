@@ -38,7 +38,7 @@ Library interfaces → tool mapping (all verified in `../SpecModule/module_harne
 - Single-writer per `run_id` (WAL) — serialize concurrent requests touching the same run.
 - `llm_client` is REQUIRED for `Module`. Create once: `create_llm_client(LLMConfig.from_env(store_root=store.store_home()))`, reuse; or accept `--mock`-style mock clients for key-free smoke.
 - `run_id`: Module default `mod_<8hex>`, SubModule `{name}_<6hex>`; consumers may supply their own (CLI `--run-id`).
-- Library must never be modified here; universal changes go upstream, new PyPI release, then bump dependency.
+- **不重复构建（统一 API 原则）**：同步完善 API 文档与 CLI 先行的目的就是统一 API——出现第二个消费端（本仓库/TUI/Web）时，共享逻辑收编进库（共享层函数/入口方法），消费端只留传输级薄映射；消费端代码里出现与 CLI 重复的接线/校验逻辑即为违规——要么本轮收编上游，要么记录偏差并排期收编。上游不是不可动，视情况而定：值得统一的改动直接改 sibling 库仓库（遵守其 AGENTS.md），api.md 补录、库仓库独立提交，发新版后同步依赖。
 - **库 API 文档同步完善**：消费新的 specmodule API 时，同步补录 `../SpecModule/docs/references/api.md`（做到哪里写哪里，按消费增量生长）；文档变更在库仓库独立提交（`docs:` 前缀，遵循其 AGENTS.md），并在本仓库对应里程碑设计文档记录变更日志。
 
 ## Key Directories
