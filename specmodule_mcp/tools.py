@@ -1,4 +1,5 @@
-"""传输无关工具处理器：run / status / peek / review / list_modules（薄封装，零业务逻辑）。
+"""传输无关工具处理器：run / status / peek / review / list_modules /
+checkpoints / checkpoint / resume（薄封装，零业务逻辑；snapshot/cancel 待补）。
 
 签名只用 JSON 可序列化参数、返回 JSON 可序列化 dict——不依赖 MCP SDK 类型。
 """
@@ -186,10 +187,14 @@ def status_tool(manager: RunManager, cfg: ServerConfig, run_id: str) -> dict[str
         st.phase == "running"
         and (time.time() - st.updated_at) > cfg.stale_after_seconds
     )
+    bgerr = manager.error(run_id)
     if st.error is None:
-        bgerr = manager.error(run_id)
         if bgerr:
             out["error"] = bgerr
+    elif bgerr and bgerr != st.error:
+        # status.json 只存简略版（如 resume 兼容性失败的 ResumeError 细节
+        # 在异常里）——error_detail 带出线程捕获的完整信息
+        out["error_detail"] = bgerr
     return out
 
 
@@ -331,8 +336,10 @@ def resume_tool(
     except ValueError as e:
         return {"error": f"ValueError: {e}"}
     return manager.submit_continue(run_id, lambda: _execute_resume(
-        cfg, entry, spec_data, template_name, tasklist_obj, target,
-        max_ticks, llm_client, run_id, review,
+        cfg=cfg, entry=entry, spec_data=spec_data,
+        template_name=template_name, tasklist_obj=tasklist_obj,
+        target=target, max_ticks=max_ticks, llm_client=llm_client,
+        rid=run_id, review=review,
     ))
 
 

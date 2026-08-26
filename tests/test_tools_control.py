@@ -1,11 +1,29 @@
 """控制面工具：checkpoints / checkpoint / resume / snapshot / cancel。"""
 
 import asyncio
+import sqlite3
 
 import pytest
+from tickflow.persistence import SqliteBackend
 
 from specmodule_mcp import tools
 from specmodule_mcp.runner import RunManager
+
+# B 引用不存在节点 GHOST——触发 resume 兼容性硬错误 1（详见
+# module_harness/checkpoint.py check_resume_compat docstring）
+GHOST_TASKLIST = {
+    "Tasks": {
+        "A": {
+            "type": "harness",
+            "harness": "summarize",
+            "inputs": {"text": "{spec.text}", "max_words": "{spec.max_words}"},
+            "outputformat": {"type": "json_object"},
+        },
+        "B": {"type": "script", "script": "format_summary",
+              "inputs": {"data": "GHOST"}},
+    },
+    "Flow": "[A] --> B",
+}
 
 
 async def _run_truncated(m, cfg, run_id):
@@ -33,6 +51,15 @@ async def _wait_phase(m, cfg, run_id, phases):
             return st
         await asyncio.sleep(0.05)
     return st
+
+
+async def _wait_thread_done(m, run_id):
+    """等工作线程收尾（m._states 离开 running）——线程退出即 status 定格。"""
+    for _ in range(200):
+        if m._states.get(run_id) != "running":
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"工作线程未收尾: {run_id}")
 
 
 class TestCheckpoints:
@@ -98,16 +125,25 @@ class TestResume:
         first = tools.resume_tool(m, cfg, run_id="ctl_r2", module="summarizer",
                                   mock=True)
         assert first["accepted"] is True
-        st = await _wait_phase(m, cfg, "ctl_r2", ("done", "aborted"))
-        assert st["phase"] == "done", st        # 先跑完（A@1, B@2）
+        await _wait_thread_done(m, "ctl_r2")   # 线程收尾后再读终态（免陈旧读）
+        st = tools.status_tool(m, cfg, "ctl_r2")
+        assert st["phase"] == "done", st        # 先跑完（A@0, B@1）
         tools.checkpoint_tool(cfg, "ctl_r2", "back1", tick=1)
         res = tools.resume_tool(m, cfg, run_id="ctl_r2", module="summarizer",
                                 target="manual:back1", mock=True)
         assert res["accepted"] is True
-        # 短歇避开前次 done 的陈旧读——resume 线程先写 idle 再走后续 phase
-        await asyncio.sleep(0.1)
-        st = await _wait_phase(m, cfg, "ctl_r2", ("done", "aborted"))
+        await _wait_thread_done(m, "ctl_r2")
+        st = tools.status_tool(m, cfg, "ctl_r2")
         assert st["phase"] == "done", st
+        # 原始 firings 硬断言回退语义：B 回退前 1 次 + 重跑 1 次。timeline
+        # 按 (tick,node) 去重，B 的重跑在 review_tool 里不可见——必须开库数行
+        backend = SqliteBackend(
+            cfg.base_dir / ".specmodule" / "runs" / "ctl_r2" / "run.sqlite")
+        try:
+            firings = backend.list_firings("ctl_r2")
+        finally:
+            backend.close()
+        assert len([f for f in firings if f.get("node") == "B"]) == 2, firings
 
     @pytest.mark.asyncio
     async def test_explicit_spec_template_override(self, cfg, modules_path):
@@ -136,7 +172,6 @@ class TestResume:
             "error": "run not found: nope（先 run）"}
 
     def test_no_snapshots_sync_error(self, cfg, modules_path):
-        from tickflow.persistence import SqliteBackend
         run_dir = cfg.base_dir / ".specmodule" / "runs" / "empty_run"
         run_dir.mkdir(parents=True)
         SqliteBackend(run_dir / "run.sqlite").close()
@@ -144,3 +179,34 @@ class TestResume:
         res = tools.resume_tool(m, cfg, run_id="empty_run",
                                 module="summarizer", mock=True)
         assert res["error"].startswith("无可恢复快照")
+
+    @pytest.mark.asyncio
+    async def test_resume_compat_error_detail(self, cfg, modules_path):
+        """ResumeError 细节经 error_detail 到达 agent（status.json 只存简略版）。"""
+        m = RunManager()
+        await _run_truncated(m, cfg, "ctl_e1")
+        res = tools.resume_tool(m, cfg, run_id="ctl_e1", module="summarizer",
+                                tasklist=GHOST_TASKLIST, mock=True)
+        assert res["accepted"] is True
+        await _wait_thread_done(m, "ctl_e1")
+        st = tools.status_tool(m, cfg, "ctl_e1")
+        assert st["phase"] == "aborted", st
+        assert st["error"] == "resume 兼容性校验失败"
+        assert "ResumeError" in st["error_detail"], st
+        assert "GHOST" in st["error_detail"], st
+
+    @pytest.mark.asyncio
+    async def test_no_inputs_archive_sync_error(self, cfg, modules_path):
+        """存档被清且未显式传参 → 同步报错要求显式 spec。"""
+        m = RunManager()
+        await _run_truncated(m, cfg, "ctl_r5")
+        db = cfg.base_dir / ".specmodule" / "runs" / "ctl_r5" / "run.sqlite"
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("DELETE FROM module_inputs")
+            conn.commit()
+        finally:
+            conn.close()
+        assert tools.resume_tool(m, cfg, run_id="ctl_r5", module="summarizer",
+                                 mock=True) == {
+            "error": "无输入存档——请显式传 spec（可选 template/tasklist）"}
