@@ -13,8 +13,7 @@ from typing import Any
 from llm.client import create_llm_client
 from llm.config import LLMConfig
 from llm.mock import MockLLMClient
-from module_harness import HarnessRegistry, Module, discover_modules
-from module_harness.events import EventBus
+from module_harness import discover_modules
 from module_harness.spec import Tasklist
 from module_harness.status import query_run_status
 from module_harness.store import list_modules, resolve_module, store_home
@@ -26,7 +25,6 @@ from module_harness.query import (
     query_value,
     timeline_to_dict,
 )
-from module_harness.translator import TemplateLoader
 
 from .config import ServerConfig
 from .runner import RunManager
@@ -80,6 +78,39 @@ def _parse_json_arg(
     return data
 
 
+def _resolve_inputs(
+    entry: Any,
+    spec: dict[str, Any] | str | None,
+    template: str | None,
+    tasklist: dict[str, Any] | str | None,
+) -> tuple[dict[str, Any], str | None, Tasklist | None]:
+    """run/resume 共用输入解析（传输级 fast-fail）：spec 归一/缺省 +
+    template·tasklist 二选一。返回 (spec_data, template_name, tasklist_obj)。
+
+    权威校验在 entry.build_module（统一 API 原则）；此处同步报错避免
+    agent 盲轮询后台异常，错误文案与 build_module 一致。
+    """
+    if template is not None and tasklist is not None:
+        raise ValueError("template 与 tasklist 互斥——只能二选一")
+    spec_data = _parse_json_arg(spec, "spec")
+    if spec_data is None:
+        spec_data = entry.default_spec
+    if spec_data is None:
+        raise ValueError("缺少 spec——请传 spec 或配置 default_spec")
+    template_name = template or entry.default_template
+    tasklist_obj = None
+    if tasklist is not None:
+        tasklist_obj = Tasklist.from_json(_parse_json_arg(tasklist, "tasklist"))
+        template_name = None
+    elif template_name is None:
+        raise ValueError("缺少 template 或 tasklist——请至少传一个")
+    elif template_name not in entry.templates:
+        raise ValueError(
+            f"模板 '{template_name}' 未注册——可用: {', '.join(sorted(entry.templates))}"
+        )
+    return spec_data, template_name, tasklist_obj
+
+
 def run_tool(
     manager: RunManager,
     cfg: ServerConfig,
@@ -92,25 +123,10 @@ def run_tool(
     mock: bool = False,
 ) -> dict[str, Any]:
     """异步发起运行：同步校验通过 → 后台 task → 立刻返回 run_id。"""
-    if template and tasklist:
-        return {"error": "ValueError: template 与 tasklist 互斥——只能二选一"}
     try:
         entry = _resolve_entry(module)
-        spec_data = _parse_json_arg(spec, "spec")
-        if spec_data is None:
-            spec_data = entry.default_spec
-        if spec_data is None:
-            return {"error": "ValueError: 缺少 spec——请传 spec 或配置 default_spec"}
-        template_name = template or entry.default_template
-        if tasklist is None and template_name is None:
-            return {"error": "ValueError: 缺少 template 或 tasklist——请至少传一个"}
-        if tasklist is None and template_name not in entry.templates:
-            available = ", ".join(sorted(entry.templates))
-            return {"error": f"ValueError: 模板 '{template_name}' 未注册——可用: {available}"}
-        tasklist_obj = None
-        if tasklist is not None:
-            data = _parse_json_arg(tasklist, "tasklist")
-            tasklist_obj = Tasklist.from_json(data)
+        spec_data, template_name, tasklist_obj = _resolve_inputs(
+            entry, spec, template, tasklist)
         llm_client = _build_llm_client(mock)
     except ValueError as e:
         return {"error": f"ValueError: {e}"}
@@ -131,30 +147,10 @@ async def _execute_run(
     llm_client: Any,
     rid: str,
 ) -> None:
-    """后台执行：接线与库 CLI _cmd_run 一致 + base_dir 落盘。"""
-    loader = TemplateLoader()
-    for name, data in entry.templates.items():
-        loader.register(name, data)
-    event_bus = EventBus()
-    if entry.build_registry is not None:
-        registry = entry.build_registry(
-            llm_client, None if tasklist_obj is not None else template_name, event_bus
-        )
-    else:
-        registry = HarnessRegistry(llm_client=llm_client, event_bus=event_bus)
-    # Module 二选一不变量：tasklist 覆盖时 template_name 置 None（同 CLI）
-    mod = Module(
-        spec=spec_data,
-        template_name=None if tasklist_obj is not None else template_name,
-        tasklist=tasklist_obj,
-        llm_client=llm_client,
-        event_bus=event_bus,
-        template_loader=loader,
-        module_id=rid,
-        base_dir=cfg.base_dir,
-        registry=registry,
-        review_harness=entry.review_harness,
-        modules=entry.submodules,
+    """后台执行：统一接线走 entry.build_module + base_dir 落盘。"""
+    mod = entry.build_module(
+        spec_data, template_name=template_name, tasklist=tasklist_obj,
+        llm_client=llm_client, module_id=rid, base_dir=cfg.base_dir,
     )
     try:
         await mod.run(max_ticks=max_ticks)
