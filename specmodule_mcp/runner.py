@@ -70,6 +70,8 @@ class RunManager:
 
     def _launch(self, run_id: str,
                 factory: Callable[[], Awaitable[None]]) -> dict[str, Any]:
+        # 清旧 error：run_id 复用（submit_continue）不渗入前次失败/取消注记
+        self._errors.pop(run_id, None)
         thread = threading.Thread(
             target=_run_in_thread,
             args=(run_id, factory, self._errors, self._states, self),
@@ -116,11 +118,13 @@ class RunManager:
                 return {"error": f"not running: {run_id}（已结束）"}
             return {"error": f"cancel 仅支持本服务器启动的运行: {run_id}"}
         task, loop = active
-        self._errors[run_id] = "cancelled（用户请求）"
         try:
             loop.call_soon_threadsafe(task.cancel)
         except RuntimeError:
             return {"error": f"not running: {run_id}（已结束）"}
+        # 注记仅在派发成功后写入——派发失败（运行恰好完成、loop 已关）时
+        # 不得给成功完成的 run 残留 cancelled（status 会合并 manager.error）。
+        self._errors[run_id] = "cancelled（用户请求）"
         return {
             "run_id": run_id,
             "cancelling": True,

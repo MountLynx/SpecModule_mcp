@@ -16,6 +16,13 @@ async def _slow_factory():
     await asyncio.sleep(30)
 
 
+class _DeadTask:
+    """占位任务：loop 已关时 call_soon_threadsafe 先抛 RuntimeError，回调不会执行。"""
+
+    def cancel(self):
+        pass
+
+
 def _wait_registered(m, run_id, timeout=2.0):
     """等工作线程把任务登记进取消注册表。
 
@@ -26,6 +33,7 @@ def _wait_registered(m, run_id, timeout=2.0):
         if run_id in m._active:
             return
         time.sleep(0.01)
+    assert run_id in m._active, "注册超时"
 
 
 @pytest.mark.asyncio
@@ -98,6 +106,7 @@ class TestSubmitContinue:
         res = m.submit_continue("rc_1", _fast_factory)
         assert res == {"run_id": "rc_1", "accepted": True}
         m._threads["rc_1"].join(timeout=5)
+        assert not m._threads["rc_1"].is_alive()
 
     def test_running_rejected(self):
         m = RunManager()
@@ -107,15 +116,35 @@ class TestSubmitContinue:
         _wait_registered(m, "rc_2")
         m.cancel("rc_2")
         m._threads["rc_2"].join(timeout=10)
+        assert not m._threads["rc_2"].is_alive()
 
     def test_done_can_continue(self):
         m = RunManager()
         m.submit("rc_3", _fast_factory)
         m._threads["rc_3"].join(timeout=5)
+        assert not m._threads["rc_3"].is_alive()
         res = m.submit_continue("rc_3", _fast_factory)
         assert res["accepted"] is True
         m._threads["rc_3"].join(timeout=5)
+        assert not m._threads["rc_3"].is_alive()
         assert m._states["rc_3"] == "done"
+
+    def test_continue_clears_stale_error(self):
+        m = RunManager()
+
+        async def boom():
+            raise ValueError("boom")
+
+        m.submit("rc_6", boom)
+        m._threads["rc_6"].join(timeout=5)
+        assert not m._threads["rc_6"].is_alive()
+        assert m.error("rc_6") == "ValueError: boom"
+        res = m.submit_continue("rc_6", _fast_factory)
+        assert res["accepted"] is True
+        m._threads["rc_6"].join(timeout=5)
+        assert not m._threads["rc_6"].is_alive()
+        assert m._states["rc_6"] == "done"
+        assert m.error("rc_6") is None
 
 
 class TestCancel:
@@ -138,4 +167,21 @@ class TestCancel:
         m = RunManager()
         m.submit("rc_5", _fast_factory)
         m._threads["rc_5"].join(timeout=5)
+        assert not m._threads["rc_5"].is_alive()
         assert m.cancel("rc_5") == {"error": "not running: rc_5（已结束）"}
+
+    def test_cancel_after_done_leaves_error_clean(self):
+        m = RunManager()
+        m.submit("rc_7", _fast_factory)
+        m._threads["rc_7"].join(timeout=5)
+        assert not m._threads["rc_7"].is_alive()
+        assert m.cancel("rc_7") == {"error": "not running: rc_7（已结束）"}
+        assert m.error("rc_7") is None
+        # 竞态窗口模拟：cancel 已取到 _active 条目、运行恰好完成（loop 已关）
+        # → call_soon_threadsafe 抛 RuntimeError（回调不执行），派发失败
+        # 不得给成功完成的 run 残留 cancelled 注记（status 会合并 manager.error）
+        closed = asyncio.new_event_loop()
+        closed.close()
+        m._active["rc_7"] = (_DeadTask(), closed)
+        assert m.cancel("rc_7") == {"error": "not running: rc_7（已结束）"}
+        assert m.error("rc_7") is None
