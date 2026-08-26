@@ -108,7 +108,8 @@ status 看进度；无效 target 同步报错带可用清单；ResumeError 细�
 参数：`run_id, tick?`（缺省最新）`, max_chars=20000`。返回
 `{run_id, tick, status, fireable, fired, outputs}`——outputs 为各节点最新值；超限值被
 截断为 JSON 文本字符串（`truncated` 标记提示），其余保持原类型；查某 tick 的时点输出
-用 `review(tick=N)`。
+用 `review(tick=N)`。注意 `fired`/`fireable` 是**当前 tick 的调度窗**（done 终态下
+两者为空，不代表没跑过）——判断节点是否完成看 `outputs` 键。
 
 ### cancel —— 取消运行
 

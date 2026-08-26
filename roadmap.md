@@ -37,6 +37,13 @@
 
 M2 PPT module 开发启动：agent 通过 MCP 发起运行与审阅。
 
+**已验收（2026-08-27）**：`scripts/m2_acceptance.py` 经真实 stdio MCP 会话驱动
+ppt_writer（M2 模块）三腿全绿——ppt_render 全链路（run → status 轮询 → peek →
+review → checkpoints → checkpoint → snapshot → .pptx 产物机器校验）、控制链
+（截断 → 存档缺省 resume → cancel 错误契约）、template_review 真实 DeepSeek 腿
+（Opinion 节点真实调用，Reject 零写入 + 库仓库 git status 前后一致）。前置：
+库根 `.env`/`config.json` + python-pptx；服务器以库根为 cwd 启动。
+
 ## 依赖
 
 `specmodule` 库（`pip install specmodule`）。
