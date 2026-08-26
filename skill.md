@@ -1,0 +1,99 @@
+---
+name: specmodule-mcp
+description: 通过 SpecModule MCP 服务器发起并监控 specmodule 运行（run/status/peek/review 四工具）。当 agent 需要执行 LLM 工作流（spec 驱动的 tasklist 流水线）、监控运行进度、细粒度检查运行中变量、或审阅历史时间线时使用。服务器是 specmodule 库（sibling 仓库 ../SpecModule）的薄层消费通道——零业务逻辑，库接口 1:1 映射为工具。
+---
+
+# SpecModule MCP 使用指南
+
+## 快速开始
+
+```bash
+# 服务器（stdio，常驻被 agent 客户端拉起；从项目根启动——entry 模块依赖同项目包）
+specmodule-mcp --base-dir <运行根目录> --modules-dir <模块目录>
+
+# 等价开发形态
+python -m specmodule_mcp.server --base-dir <运行根> --modules-dir <模块目录>
+```
+
+- `--base-dir`：运行落盘根（`<base>/.specmodule/runs/<run_id>/`），默认服务器 cwd；环境变量 `SPECMODULE_BASE_DIR` 兜底
+- `--modules-dir`：模块搜索目录（注入库搜索链头部；链 = modules-dir → cwd/modules → $SPECMODULE_PATH → ~/.specmodule/modules → pip 入口点）
+- `--stale-after-seconds`：status.stale 判定阈值，默认 600
+- 模块形态：entry 单文件（`modules/<name>.py` 声明 `entry = ModuleEntry(...)`）；packed（SubModule）形态 MVP 不支持，报明确错误
+
+## 工具契约
+
+### run —— 异步发起运行（秒回 run_id，后台执行）
+
+参数：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `module` | string | 是 | 模块名（经库搜索链解析） |
+| `spec` | object / string | 否 | spec 对象（原生 dict 或 JSON 文本均可）；缺省回落 `entry.default_spec` |
+| `template` | string | 否 | 多模板模块选择（如 ppt_writer 的 `ppt_render`/`template_review`）；缺省 `default_template` |
+| `tasklist` | object / string | 否 | 内联 tasklist JSON，与 template **互斥**；覆盖模块固定 tasklist（registry 仍来自模块） |
+| `max_ticks` | integer | 否 | 默认 100（库侧唯一运行上限） |
+| `run_id` | string | 否 | 缺省 `mod_<8hex>`；**一次性**——服务器生命周期内不可重跑 |
+| `mock` | boolean | 否 | true = 假 LLM 客户端（免 key 冒烟） |
+
+返回：`{"run_id": "...", "accepted": true}`——同步校验通过即返回。同步校验失败（spec 非 JSON 对象 / module 未找到 / template·tasklist 互斥 / 模板未注册 / 缺 spec 或 template）→ `{"error": "ValueError: <原因>"}`，不建后台运行。tasklist 语义校验失败（harness 未注册等）异步暴露，经 status.error 呈现。
+
+### status —— 查询运行状态
+
+参数：`run_id`（必填）。
+
+返回：`{module_id, phase, status, tick, fireable, fired, outputs, node_states, error, updated_at, stale}`。
+
+- `phase`：`idle → translating → reviewing → building → ready → running → done | aborted | cancelled`
+- `outputs`：node → 最新输出；`node_states`：node → 可变状态（含 `_llm_raw` 等调试字段）
+- `stale`：phase=running 且 updated_at 超阈值 → true（服务器进程死亡后运行中断的提示，agent 应据此判断）
+- run 不存在 → `{"error": "run not found: <run_id>"}`；后台异常 → error 字段
+
+### peek —— 细粒度查询（偏移参考 / 大上下文控制）
+
+参数：`run_id`（必填）、`path`（必填）、`max_chars`（可选，默认 20000，超出截断带 `truncated: true`）。
+
+**寻址语法**（dot-path，整数段 = list 下标）：
+- 顶层标量：`phase` / `tick` / `status` / `fireable` / `fired` / `error` / `updated_at`
+- 输出：`outputs.<node>.<key...>` —— 节点最新输出内部键
+- 可变状态：`state.<node>.<key...>` —— 含 `_llm_raw`
+
+示例：`outputs.review.summary`、`state.translator._llm_raw`、`outputs.review.sections.2.title`。
+
+返回：`{run_id, tick, path, value[, truncated]}`；路径未命中 → `{"error": "path not found: ...", "available": [<该前缀可用键>]}`。
+
+**典型用法**：
+- 偏移参考：agent 持有期望值，轮询 `peek` 对比当前值，不必拖整棵 output dict
+- 上下文控制：只取关键变量（`_llm_raw` 局部、某段 summary），控制注入 agent 上下文的体积
+
+### review —— 历史时间线
+
+参数：`run_id`（必填）、`tick`（可选过滤）、`node`（可选过滤）、`failed_only`（可选，默认 false）。
+
+返回：`{module_id, latest_tick, entries: [{tick, node, status, output, error}]}`，entry status 为 `ok | failed | aborted`。无数据 → `{"error": "no timeline: <run_id>"}`。
+
+## 标准工作流
+
+```text
+1. run(module=..., spec=..., mock=false)  →  {run_id, accepted: true}
+2. status(run_id) 轮询（间隔几秒）直到 phase ∈ {done, aborted} 或 stale=true
+3. 运行中：peek(run_id, "state.<node>._llm_raw") 检查关键变量
+4. 结束后：review(run_id) 审阅完整时间线；review(run_id, failed_only=true) 只看失败节点
+```
+
+## 最佳实践与陷阱
+
+- **run_id 一次性**：完成/失败的 run_id 不可重跑（`already completed`）——重跑用新 run_id；默认 `mod_<8hex>` 随机，安全
+- **spec 双形态**：原生 dict 或 JSON 文本均可；非 JSON 文本会报"不是合法 JSON"
+- **mock 优先**：无 key 环境先 `mock: true` 冒烟（MockLLMClient 返回占位输出）；真 LLM 需 `config.json` + `.env`（库 store 家目录或服务器 cwd），未配置会报错提示
+- **长运行**：max_ticks 是唯一上限（默认 100，每 tick 内 LLM 调用超时 60s）；轮询期间 agent 可同时 peek 监控
+- **后台异常**：校验期后的运行失败（如 harness 未注册）通过 status.error 呈现，phase 可能停在 running/aborted——以 error 字段为准
+- **模块未找到**：检查 modules-dir / SPECMODULE_PATH 指向、entry 文件是否声明 `entry` 变量、packed 形态（不支持）
+- **服务器重启**：run 中断，status.json 停在 running → `stale: true`；历史运行仍可 status/review/peek（磁盘持久化）
+
+## 与 specmodule 库的关系
+
+- 薄层零逻辑：四个工具 = 库接口 1:1 映射（`query_run_status` / `build_timeline`+过滤 / `Module.run` / `query_value`）
+- 运行落盘 `<base_dir>/.specmodule/runs/<run_id>/{run.sqlite, status.json}`，跨进程可查
+- 库 API 缺口直接改 sibling 仓库（`../SpecModule`），本仓库设计文档维护变更日志
+- 协议：MCP stdio（HTTP 传输架构预留）；工具处理器与传输解耦
