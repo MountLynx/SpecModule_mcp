@@ -2,11 +2,11 @@
 
 ## Project Overview
 
-`SpecModule_mcp` is the **agent consumption channel** for the SpecModule LLM framework: an MCP (or ACP — protocol undecided, see `roadmap.md`) server that lets external agents launch and monitor specmodule runs. The library lives in the sibling repo `C:/Users/xingy/Desktop/开发/SpecModule` (PyPI package `specmodule`).
+`SpecModule_mcp` is the **agent consumption channel** for the SpecModule LLM framework: an MCP server (protocol decided — MCP over stdio via FastMCP 1.x, HTTP transport reserved architecturally) that lets external agents launch and monitor specmodule runs. The library lives in the sibling repo `C:/Users/xingy/Desktop/开发/SpecModule` (PyPI package `specmodule`).
 
 **Thin layer, zero business logic.** The library's query functions map 1:1 to MCP tools; `module_harness/query.py` was explicitly designed as the shared query layer for CLI/MCP/Web consumers. Import it, never reimplement. Anything that looks like logic belongs upstream in the library repo.
 
-**Current state: greenfield.** The repo contains only `roadmap.md`. Planned tools: `run`, `status`, `review`, `snapshot`/`resume`/`rollback`, `module list`. Acceptance target: M2 PPT module — agent initiates runs and reviews them via MCP.
+**Current state: five tools live, real-world calibrated.** `run` / `status` / `peek` / `review` / `list_modules` are implemented, protocol-smoke-tested, and calibrated against a real agent client (线程隔离执行、cwd 入 sys.path、spec/tasklist dict|str 契约——见设计文档实测定标节). Suite: 33 tests green. Remaining roadmap: `snapshot`/`resume`/`rollback` tools. Acceptance target: M2 PPT module — agent initiates runs and reviews them via MCP.
 
 ## Architecture & Data Flow
 
@@ -21,11 +21,12 @@ Library interfaces → tool mapping (all verified in `../SpecModule/module_harne
 | Tool | Library call | Shape |
 |---|---|---|
 | status | `query_run_status(module_id, base_dir=None) -> ModuleStatus \| None` | `module_id, phase, status, tick, fireable, fired, outputs, node_states, error, updated_at` |
+| peek | `query_value(module_id, path, *, base_dir=None) -> QueryValueResult \| None` | dot-path 寻址（`outputs.<node>.<key>` / `state.<node>.<key>`，整数段 = list 下标）；`{tick, value, found, available}`；未命中 `found=False` + available 键提示 |
 | review | `build_timeline(module_id, base_dir=None) -> ReviewTimeline \| None` + `timeline_to_dict(tl) -> dict`; filters `filter_failed/filter_tick/filter_node` | `{module_id, latest_tick, entries: [{tick, node, status, output, error}]}`; entry status `ok\|failed\|aborted` |
 | checkpoints | `build_checkpoints(module_id, base_dir=None) -> CheckpointList \| None` + `checkpoints_to_dict(cl)` | `{module_id, checkpoints: [{target, tick, kind, fired, label}]}`; `target` = direct resume arg (`"<tick>"` or `"manual:<label>"`) |
 | run | `Module(spec, template_name\|tasklist, llm_client=REQUIRED, …)` → `async run(max_ticks=100) -> list` | `template_name` XOR `tasklist` (else `ValueError`); returns tickflow firings |
 | snapshot / resume / rollback | `Module.snapshot()/restore(snap)/checkpoint(label)/rollback_to(label)` (in-process); `Module.resume(rollback_to, max_ticks=100)` (cross-process) | resume target: int/tick or `"manual:<label>"`; unknown → `KeyError` with available list |
-| module list | `discover_modules(modules_dir) -> dict[str, ModuleEntry]`; `store.list_modules(search=None, include_pip=True)` / `store.resolve_module(name)` | `ModuleEntry`: `name, description, templates, submodules, default_spec, default_template, spec_schema, review_harness` |
+| module list | `store.list_modules(search=None, include_pip=True) -> dict[str, list[ModuleSource]]`（run 侧经 `resolve_module`+`discover_modules`） | `{name, kind: entry\|packed\|pip, version, description, path}`；同名多来源全量展示（查询展示定位——模块选择由用户指定） |
 
 **Run lifecycle.** `Module.run()` is a coroutine that completes when the run finishes — no timeout/cancel API; `max_ticks` (default 100) is the only run limit, per-call LLM timeout is 60s. `status.json` phase machine: `idle → translating → reviewing → building → ready → running → done | aborted | cancelled`. A run tool that awaits `run()` blocks for the whole run — the `feed.py` polling pattern (`GET /feed.json?run_id=` composing status+timeline+checkpoints) is the reference for an async "launch → return run_id → poll status" design, and `feed.py` shows the exact JSON composition to mirror.
 
@@ -42,7 +43,11 @@ Library interfaces → tool mapping (all verified in `../SpecModule/module_harne
 
 ## Key Directories
 
-- `C:/Users/xingy/Desktop/开发/SpecModule_mcp/` — this repo. Only `roadmap.md` today; planned: server package + `pyproject.toml` + `tests/`.
+- `C:/Users/xingy/Desktop/开发/SpecModule_mcp/` — this repo:
+  - `specmodule_mcp/` — server package: `config.py` (`ServerConfig` + CLI args), `runner.py` (`RunManager` 后台任务注册表), `tools.py` (传输无关处理器), `server.py` (FastMCP stdio 入口 + 工具注册)
+  - `tests/` — 5 files / 33 tests（协议层冒烟走子进程 stdio 会话）
+  - `skill.md` — MCP 服务器使用指南（实测定标契约，agent 客户端侧配套）
+  - `roadmap.md`、`docs/superpowers/`（设计 spec + 实施计划，带日期过程记录）
 - `C:/Users/xingy/Desktop/开发/SpecModule/` — the consumed library (read-only for this repo):
   - `module_harness/` — `query.py` (timeline/checkpoint queries), `status.py` (`ModuleStatus`), `module.py` (`Module` orchestrator), `submodule.py`, `store.py` (module store), `entry.py` (`ModuleEntry`/`discover_modules`), `loader.py`, `registry.py` (`HarnessRegistry`), `checkpoint.py`, `feed.py`, `outputfmt.py`, `cli.py` (18-subcommand `specmodule` CLI), `templates/builtin/*.json`
   - `llm/` — `config.py` (`LLMConfig.from_env`), `client.py` (`AnthropicClient`/`OpenAIClient`)
@@ -59,9 +64,14 @@ pip install specmodule
 pip install -e "../SpecModule"
 
 # run tests
-python -m pytest tests/ -q                  # this repo's suite (once it exists)
+python -m pytest tests/ -q                  # this repo's suite (33 tests)
 python -m pytest ../SpecModule/module_harness/tests/ -q -m "not smoke"   # library baseline (no LLM keys)
 python -m pytest ../SpecModule/module_harness/tests/smoke/ -v -s         # real-LLM smoke (needs config.json + .env)
+
+# run the server (stdio; launched by an MCP agent client; start from project root — entry modules import sibling packages)
+specmodule-mcp --base-dir <运行根目录> --modules-dir <模块目录>
+# equivalent dev form
+python -m specmodule_mcp.server --base-dir <运行根> --modules-dir <模块目录>
 
 # library CLI reference (mirror of the MCP tool semantics)
 python -m module_harness.cli run --module <name> --spec '{"...": "..."}' --mock
@@ -85,12 +95,13 @@ Python ≥3.10 (library dev'd on 3.13). No lint/format/type tooling in this ecos
 
 ## Important Files
 
-- `roadmap.md` — the plan: tool list, protocol decision (MCP vs ACP), acceptance criteria. Re-read before implementing.
+- `roadmap.md` — the plan: tool list, protocol decision, acceptance criteria. Re-read before implementing.
+- `skill.md` — MCP 服务器使用指南：五工具契约、标准工作流、最佳实践与陷阱（实测定标产物）。
 - `../SpecModule/module_harness/query.py` — the shared query layer to import (timeline/checkpoint dict shapes).
 - `../SpecModule/module_harness/feed.py` — reference JSON composition for a monitor/review endpoint.
 - `../SpecModule/module_harness/status.py`, `module.py`, `store.py`, `entry.py` — status, run, module-discovery contracts.
 - `../SpecModule/llm/config.py` — client bootstrap (`LLMConfig.from_env(store_root=store.store_home())`).
-- `../SpecModule/docs/references/cli-usage.md` — parameter semantics/exit codes for every operation; `docs/concepts/SpecModule.md` — design rationale.
+- `../SpecModule/docs/references/api.md` — 库面编程 API 参考（按消费增量生长，本仓库消费新 API 必须同步补录）；`cli-usage.md` — parameter semantics/exit codes for every operation; `docs/concepts/SpecModule.md` — design rationale.
 - `../SpecModule/AGENTS.md` — sibling guidelines (architecture rules, gotchas); mirror its conventions.
 
 ## Runtime/Tooling Preferences
