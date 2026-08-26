@@ -38,6 +38,7 @@ Library interfaces → tool mapping (all verified in `../SpecModule/module_harne
 - `llm_client` is REQUIRED for `Module`. Create once: `create_llm_client(LLMConfig.from_env(store_root=store.store_home()))`, reuse; or accept `--mock`-style mock clients for key-free smoke.
 - `run_id`: Module default `mod_<8hex>`, SubModule `{name}_<6hex>`; consumers may supply their own (CLI `--run-id`).
 - Library must never be modified here; universal changes go upstream, new PyPI release, then bump dependency.
+- **库 API 文档同步完善**：消费新的 specmodule API 时，同步补录 `../SpecModule/docs/references/api.md`（做到哪里写哪里，按消费增量生长）；文档变更在库仓库独立提交（`docs:` 前缀，遵循其 AGENTS.md），并在本仓库对应里程碑设计文档记录变更日志。
 
 ## Key Directories
 
