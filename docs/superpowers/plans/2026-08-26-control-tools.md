@@ -11,8 +11,8 @@
 **规格:** `docs/superpowers/specs/2026-08-26-control-tools-design.md`（决策记录、U1–U5 明细、工具契约、非目标）。
 
 **双仓路径:**
-- MCP 仓库（本仓库）: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/`
-- 库仓库（上游）: `C:/Users/xingy/Desktop/开发/SpecModule/`
+- MCP 仓库（本仓库）: `../SpecModule_mcp/`
+- 库仓库（上游）: `../SpecModule/`
 
 **测试命令:**
 - MCP 仓库: `python -m pytest tests/ -q`（在 MCP 仓库根执行）
@@ -30,7 +30,7 @@ Run（任意 cwd）:
 ```bash
 python -c "import module_harness; print(module_harness.__file__)"
 ```
-Expected: 路径指向 `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/__init__.py`。若指向 site-packages，先执行 `pip install -e "C:/Users/xingy/Desktop/开发/SpecModule"`。
+Expected: 路径指向 `../SpecModule/module_harness/__init__.py`。若指向 site-packages，先执行 `pip install -e "../SpecModule"`。
 
 - [ ] **Step 2: 验证 pytest-asyncio 可用**
 
@@ -44,8 +44,8 @@ Expected: 正常收集（无 pytest-asyncio 缺失报错）。
 
 Run:
 ```bash
-cd "C:/Users/xingy/Desktop/开发/SpecModule_mcp" && python -m pytest tests/ -q
-cd "C:/Users/xingy/Desktop/开发/SpecModule" && python -m pytest module_harness/tests/ -q -m "not smoke"
+cd "../SpecModule_mcp" && python -m pytest tests/ -q
+cd "../SpecModule" && python -m pytest module_harness/tests/ -q -m "not smoke"
 ```
 Expected: MCP 33 passed；库仓库全绿（记下精确数字，Task 14 更新 AGENTS.md 用）。
 
@@ -56,9 +56,9 @@ Expected: MCP 33 passed；库仓库全绿（记下精确数字，Task 14 更新 
 ### Task 1: U5 — `query.run_db_path` 公开
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/query.py`（`_run_db_path` 更名公开，39-42 行附近）
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/__init__.py`（query 导入 + `__all__`）
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/tests/test_query.py`
+- Modify: `../SpecModule/module_harness/query.py`（`_run_db_path` 更名公开，39-42 行附近）
+- Modify: `../SpecModule/module_harness/__init__.py`（query 导入 + `__all__`）
+- Test: `../SpecModule/module_harness/tests/test_query.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -77,7 +77,7 @@ class TestRunDbPath:
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cd "C:/Users/xingy/Desktop/开发/SpecModule" && python -m pytest module_harness/tests/test_query.py::TestRunDbPath -q`
+Run: `cd "../SpecModule" && python -m pytest module_harness/tests/test_query.py::TestRunDbPath -q`
 Expected: FAIL（ImportError: `run_db_path` 不存在）。
 
 - [ ] **Step 3: 最小实现**
@@ -104,7 +104,7 @@ Expected: 全部 PASS。
 - [ ] **Step 5: 提交（库仓库）**
 
 ```bash
-cd "C:/Users/xingy/Desktop/开发/SpecModule" && git add module_harness/query.py module_harness/__init__.py module_harness/tests/test_query.py && git commit -m "feat: query.run_db_path 公开——run sqlite 路径规则单一来源（U5）"
+cd "../SpecModule" && git add module_harness/query.py module_harness/__init__.py module_harness/tests/test_query.py && git commit -m "feat: query.run_db_path 公开——run sqlite 路径规则单一来源（U5）"
 ```
 
 ---
@@ -112,11 +112,11 @@ cd "C:/Users/xingy/Desktop/开发/SpecModule" && git add module_harness/query.py
 ### Task 2: U2 — `query.create_checkpoint` + CLI checkpoint 迁移
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/query.py`（新增函数；`run_db_path` docstring 补 base_dir 缺省语义一行）
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/__init__.py`（导出）
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/cli.py`（`_cmd_checkpoint`，718-763 行附近）
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/checkpoint.py`（本地私有 `_run_db_path` 委托公开 API——Task 1 审查建议，统一 API 原则）
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/tests/test_query.py`
+- Modify: `../SpecModule/module_harness/query.py`（新增函数；`run_db_path` docstring 补 base_dir 缺省语义一行）
+- Modify: `../SpecModule/module_harness/__init__.py`（导出）
+- Modify: `../SpecModule/module_harness/cli.py`（`_cmd_checkpoint`，718-763 行附近）
+- Modify: `../SpecModule/module_harness/checkpoint.py`（本地私有 `_run_db_path` 委托公开 API——Task 1 审查建议，统一 API 原则）
+- Test: `../SpecModule/module_harness/tests/test_query.py`
 
 **附带小项（Task 1 审查折入）：**
 1. `query.py` 的 `run_db_path` docstring 追加一行：`base_dir 缺省 = Path.cwd()（服务器进程 cwd ≠ agent cwd，消费方宜显式传）。`
@@ -271,10 +271,10 @@ git add module_harness/query.py module_harness/__init__.py module_harness/cli.py
 ### Task 3: U3 — `query.load_snapshot_summary` + CLI snapshot 文本模式迁移
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/query.py`
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/__init__.py`
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/cli.py`（`_cmd_snapshot`，652-715 行附近）
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/tests/test_query.py`
+- Modify: `../SpecModule/module_harness/query.py`
+- Modify: `../SpecModule/module_harness/__init__.py`
+- Modify: `../SpecModule/module_harness/cli.py`（`_cmd_snapshot`，652-715 行附近）
+- Test: `../SpecModule/module_harness/tests/test_query.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -455,9 +455,9 @@ git add module_harness/query.py module_harness/__init__.py module_harness/cli.py
 ### Task 4: U4 — `Module.resume(rollback_to=None)` + CLI resume 缺省收编
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/module.py`（`resume`，383 行附近）
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/cli.py`（`_run_resume_cmd`，475-496 行附近）
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/tests/test_checkpoint.py`
+- Modify: `../SpecModule/module_harness/module.py`（`resume`，383 行附近）
+- Modify: `../SpecModule/module_harness/cli.py`（`_run_resume_cmd`，475-496 行附近）
+- Test: `../SpecModule/module_harness/tests/test_checkpoint.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -577,9 +577,9 @@ git add module_harness/module.py module_harness/cli.py module_harness/tests/test
 ### Task 5: U1 — `ModuleEntry.build_module` 统一接线 + CLI run/resume entry 路径迁移
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/entry.py`（`ModuleEntry` 加方法）
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/cli.py`（`_cmd_run` 383-401 行、`_run_resume_cmd` 467-510 行的 entry 分支）
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule/module_harness/tests/test_entry.py`
+- Modify: `../SpecModule/module_harness/entry.py`（`ModuleEntry` 加方法）
+- Modify: `../SpecModule/module_harness/cli.py`（`_cmd_run` 383-401 行、`_run_resume_cmd` 467-510 行的 entry 分支）
+- Test: `../SpecModule/module_harness/tests/test_entry.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -831,7 +831,7 @@ git add module_harness/entry.py module_harness/cli.py module_harness/tests/test_
 ### Task 6: 上游 api.md 补录 + 库基线确认
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule/docs/references/api.md`
+- Modify: `../SpecModule/docs/references/api.md`
 
 - [ ] **Step 1: 补录 API**
 
@@ -861,7 +861,7 @@ git add module_harness/entry.py module_harness/cli.py module_harness/tests/test_
 
 - [ ] **Step 2: 库基线全绿**
 
-Run: `cd "C:/Users/xingy/Desktop/开发/SpecModule" && python -m pytest module_harness/tests/ -q -m "not smoke"`
+Run: `cd "../SpecModule" && python -m pytest module_harness/tests/ -q -m "not smoke"`
 Expected: 全 PASS。
 
 - [ ] **Step 3: 提交（库仓库，独立 docs 提交）**
@@ -882,8 +882,8 @@ Run: `git log --oneline -6`
 ### Task 7: RunManager 扩展 — `submit_continue` + 取消注册表
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/specmodule_mcp/runner.py`
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/tests/test_runner.py`
+- Modify: `../SpecModule_mcp/specmodule_mcp/runner.py`
+- Test: `../SpecModule_mcp/tests/test_runner.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -950,7 +950,7 @@ async def _slow_factory():
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cd "C:/Users/xingy/Desktop/开发/SpecModule_mcp" && python -m pytest tests/test_runner.py -q`
+Run: `cd "../SpecModule_mcp" && python -m pytest tests/test_runner.py -q`
 Expected: FAIL（`RunManager` 无 `submit_continue`/`cancel`）。
 
 - [ ] **Step 3: 实现**
@@ -1116,8 +1116,8 @@ git add specmodule_mcp/runner.py tests/test_runner.py && git commit -m "feat: Ru
 ### Task 8: tools.py 重构 — `_resolve_inputs` 提取 + `_execute_run` 走 `build_module`
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/specmodule_mcp/tools.py`（`run_tool` 83-162 行）
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/tests/test_tools_run_status.py`（回归，不新增）
+- Modify: `../SpecModule_mcp/specmodule_mcp/tools.py`（`run_tool` 83-162 行）
+- Test: `../SpecModule_mcp/tests/test_tools_run_status.py`（回归，不新增）
 
 - [ ] **Step 1: 提取 `_resolve_inputs` 并重写 `run_tool`/`_execute_run`**
 
@@ -1222,8 +1222,8 @@ git add specmodule_mcp/tools.py && git commit -m "refactor: run 接线收编至 
 ### Task 9: `checkpoints` / `checkpoint` 工具
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/specmodule_mcp/tools.py`
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/tests/test_tools_control.py`（新建）
+- Modify: `../SpecModule_mcp/specmodule_mcp/tools.py`
+- Test: `../SpecModule_mcp/tests/test_tools_control.py`（新建）
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1369,8 +1369,8 @@ git add specmodule_mcp/tools.py tests/test_tools_control.py && git commit -m "fe
 ### Task 10: `resume` 工具
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/specmodule_mcp/tools.py`
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/tests/test_tools_control.py`
+- Modify: `../SpecModule_mcp/specmodule_mcp/tools.py`
+- Test: `../SpecModule_mcp/tests/test_tools_control.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1562,8 +1562,8 @@ git add specmodule_mcp/tools.py tests/test_tools_control.py && git commit -m "fe
 ### Task 11: `snapshot` 工具
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/specmodule_mcp/tools.py`
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/tests/test_tools_control.py`
+- Modify: `../SpecModule_mcp/specmodule_mcp/tools.py`
+- Test: `../SpecModule_mcp/tests/test_tools_control.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1655,8 +1655,8 @@ git add specmodule_mcp/tools.py tests/test_tools_control.py && git commit -m "fe
 ### Task 12: `cancel` 工具
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/specmodule_mcp/tools.py`
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/tests/test_tools_control.py`
+- Modify: `../SpecModule_mcp/specmodule_mcp/tools.py`
+- Test: `../SpecModule_mcp/tests/test_tools_control.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1722,8 +1722,8 @@ git add specmodule_mcp/tools.py tests/test_tools_control.py && git commit -m "fe
 ### Task 13: server.py 注册五工具 + 协议冒烟控制链
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/specmodule_mcp/server.py`
-- Test: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/tests/test_server.py`
+- Modify: `../SpecModule_mcp/specmodule_mcp/server.py`
+- Test: `../SpecModule_mcp/tests/test_server.py`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1858,10 +1858,10 @@ git add specmodule_mcp/server.py tests/test_server.py && git commit -m "feat: se
 ### Task 14: 文档同步 + 变更日志回填 + 双仓最终验证
 
 **Files:**
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/skill.md`
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/roadmap.md`
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/AGENTS.md`
-- Modify: `C:/Users/xingy/Desktop/开发/SpecModule_mcp/docs/superpowers/specs/2026-08-26-control-tools-design.md`
+- Modify: `../SpecModule_mcp/skill.md`
+- Modify: `../SpecModule_mcp/roadmap.md`
+- Modify: `../SpecModule_mcp/AGENTS.md`
+- Modify: `../SpecModule_mcp/docs/superpowers/specs/2026-08-26-control-tools-design.md`
 
 - [ ] **Step 1: skill.md 五工具契约**
 
@@ -1930,8 +1930,8 @@ phase → cancelled；`status.error` 立即出现 "cancelled（用户请求）"�
 
 Run:
 ```bash
-cd "C:/Users/xingy/Desktop/开发/SpecModule_mcp" && python -m pytest tests/ -q
-cd "C:/Users/xingy/Desktop/开发/SpecModule" && python -m pytest module_harness/tests/ -q -m "not smoke"
+cd "../SpecModule_mcp" && python -m pytest tests/ -q
+cd "../SpecModule" && python -m pytest module_harness/tests/ -q -m "not smoke"
 ```
 Expected: 双仓全绿；记录 MCP 套件精确测试数并回填 Step 3 的 AGENTS.md。
 

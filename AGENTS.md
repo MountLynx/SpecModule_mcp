@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-`SpecModule_mcp` is the **agent consumption channel** for the SpecModule LLM framework: an MCP server (protocol decided — MCP over stdio via FastMCP 1.x, HTTP transport reserved architecturally) that lets external agents launch and monitor specmodule runs. The library lives in the sibling repo `C:/Users/xingy/Desktop/开发/SpecModule` (PyPI package `specmodule`).
+`SpecModule_mcp` is the **agent consumption channel** for the SpecModule LLM framework: an MCP server (protocol decided — MCP over stdio via FastMCP 1.x, HTTP transport reserved architecturally) that lets external agents launch and monitor specmodule runs. The library lives in the sibling repo [SpecModule](https://github.com/MountLynx/SpecModule) (PyPI package `specmodule`).
 
 **Thin layer, zero business logic.** The library's query functions map 1:1 to MCP tools; `module_harness/query.py` was explicitly designed as the shared query layer for CLI/MCP/Web consumers. Import it, never reimplement. Anything that looks like logic belongs upstream in the library repo.
 
@@ -46,12 +46,12 @@ Library interfaces → tool mapping (all verified in `../SpecModule/module_harne
 
 ## Key Directories
 
-- `C:/Users/xingy/Desktop/开发/SpecModule_mcp/` — this repo:
+- repo root — this repo:
   - `specmodule_mcp/` — server package: `config.py` (`ServerConfig` + CLI args), `runner.py` (`RunManager` 后台任务注册表), `tools.py` (传输无关处理器——查询面 + 控制面处理器), `server.py` (FastMCP stdio 入口 + 工具注册)
   - `tests/` — 7 files / 62 tests（协议层冒烟走子进程 stdio 会话）
   - `skill.md` — MCP 服务器使用指南（实测定标契约，agent 客户端侧配套）
   - `roadmap.md`、`docs/superpowers/`（设计 spec + 实施计划，带日期过程记录）
-- `C:/Users/xingy/Desktop/开发/SpecModule/` — the consumed library (read-only for this repo):
+- `../SpecModule/` — the consumed library (read-only for this repo):
   - `module_harness/` — `query.py` (timeline/checkpoint queries), `status.py` (`ModuleStatus`), `module.py` (`Module` orchestrator), `submodule.py`, `store.py` (module store), `entry.py` (`ModuleEntry`/`discover_modules`), `loader.py`, `registry.py` (`HarnessRegistry`), `checkpoint.py`, `feed.py`, `outputfmt.py`, `cli.py` (18-subcommand `specmodule` CLI), `templates/builtin/*.json`
   - `llm/` — `config.py` (`LLMConfig.from_env`), `client.py` (`AnthropicClient`/`OpenAIClient`)
   - `docs/` — `concepts/SpecModule.md`, `references/cli-usage.md`, `guides/`, `dev/`

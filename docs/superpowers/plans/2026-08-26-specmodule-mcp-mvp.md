@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- 库仓库路径：`../SpecModule`（相对本仓库根 `C:/Users/xingy/Desktop/开发/SpecModule_mcp`），改库遵循其 `AGENTS.md`：`from __future__ import annotations` 首行、中文 docstring、类型化签名、层顺序 `tickflow → llm → module_harness` 无环。
+- 库仓库路径：`../SpecModule`（相对本仓库根 `../SpecModule_mcp`），改库遵循其 `AGENTS.md`：`from __future__ import annotations` 首行、中文 docstring、类型化签名、层顺序 `tickflow → llm → module_harness` 无环。
 - 库测试 baseline 必须保持全绿：从库根运行 `python -m pytest module_harness/tests/ llm/tests/ -q -m "not smoke"`。
 - 本仓库测试：`python -m pytest tests/ -q`，需先 `pip install -e .[dev]`（dev extra 含 pytest-asyncio）。
 - 测试绝不触碰真实 `~/.specmodule`：`SPECMODULE_HOME` / `SPECMODULE_PATH` 一律 monkeypatch / 子进程 env 隔离。
@@ -1532,8 +1532,8 @@ git commit -m "docs: MVP 验收——roadmap 勾选 + 变更日志标记已实�
 
 ```bash
 # 服务器（stdio）：
-specmodule-mcp --base-dir C:/Users/xingy/Desktop/开发/SpecModule_mcp/.specmodule \
-  --modules-dir C:/Users/xingy/Desktop/开发/SpecModule/examples/tutorial/modules
+specmodule-mcp --base-dir ../SpecModule_mcp/.specmodule \
+  --modules-dir ../SpecModule/examples/tutorial/modules
 
 # 或 MCP inspector 图形验证：
 npx @modelcontextprotocol/inspector -- specmodule-mcp --base-dir <runs根> --modules-dir <tutorial modules>
@@ -1546,8 +1546,8 @@ Claude Desktop 接入配置（`claude_desktop_config.json`）：
   "mcpServers": {
     "specmodule": {
       "command": "specmodule-mcp",
-      "args": ["--base-dir", "C:/Users/xingy/Desktop/开发/SpecModule_mcp/.specmodule",
-               "--modules-dir", "C:/Users/xingy/Desktop/开发/SpecModule/examples/tutorial/modules"]
+      "args": ["--base-dir", "../SpecModule_mcp/.specmodule",
+               "--modules-dir", "../SpecModule/examples/tutorial/modules"]
     }
   }
 }
